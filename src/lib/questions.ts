@@ -12,6 +12,9 @@ export interface PracticeQuestion {
   marks: number;
   question: string;
   context?: string;
+  // Optional sub-section: these questions get their own group in the
+  // question dropdown, under their theme (e.g. "Profitability and ARR").
+  section?: string;
   source?: string;
   // Indicative content from the official mark scheme, given to the marker
   // alongside the generic level descriptors.
@@ -77,6 +80,12 @@ The business currently has monthly fixed costs of £4,800. Its average selling p
 However, rising energy bills and increased competition from a national coffee chain have put pressure on the business's profitability. The owner wants to reduce the break-even point and is considering two options.
 
 The new supplier offers cheaper ingredients, but the owner is concerned that this could affect product quality. Increasing prices could also encourage customers to visit competitors.`;
+
+const COAST_CLOTHING = `Coast Clothing sells T-shirts online. Its gross profit margin has increased from 40% to 55% after negotiating lower prices with its supplier.`;
+
+const HARBOUR_BAKERY_COSTS = `Harbour Bakery earns annual revenue of £200,000 and gross profit of £100,000. Its operating expenses are expected to rise from £70,000 to £85,000 because of higher energy bills and shop rent. Revenue and cost of sales are expected to remain unchanged.`;
+
+const HARBOUR_BAKERY_INVEST = `Harbour Bakery has £30,000 available to invest. Demand is growing, but energy costs are rising and the owner wants to keep some cash for emergencies.`;
 
 export const PRACTICE_QUESTIONS: PracticeQuestion[] = [
   {
@@ -252,6 +261,52 @@ export const PRACTICE_QUESTIONS: PracticeQuestion[] = [
     marks: 9,
     question: "Sarah is considering two options to improve the quality of her products:\nOption 1: Introduce quality control. Employ two additional workers to inspect finished products before they are packaged and delivered to customers. This would cost the business approximately £36,000 per year in additional wages.\nOption 2: Introduce quality assurance. Invest £5,000 in staff training and introduce standardised production procedures to ensure employees consistently meet quality standards throughout the production process.\nJustify which one of these two options Coastal Crust Bakery should choose to improve the quality of its products.",
     context: COASTAL_CRUST,
+  },
+  {
+    id: "t2-profit-explain-gpm",
+    theme: 2,
+    topic: "Making financial decisions",
+    section: "Profitability and ARR",
+    type: "explain",
+    marks: 3,
+    question: "Explain one benefit to a business of improving its gross profit margin.",
+    context: COAST_CLOTHING,
+    markScheme: [
+      "Model answer (full marks) from the teacher's lesson resources. Credit any valid alternative benefit developed in the same way.",
+      "One benefit is that the business retains more gross profit from every pound of revenue. This means that more money is available to cover operating expenses such as rent and wages. As a result, this leads to a higher net profit if other expenses remain unchanged. Therefore, the business may have more retained profit to reinvest in growth.",
+    ].join("\n"),
+  },
+  {
+    id: "t2-profit-analyse-operating-costs",
+    theme: 2,
+    topic: "Making financial decisions",
+    section: "Profitability and ARR",
+    type: "analyse",
+    marks: 6,
+    question: "Analyse the impact of rising operating costs on Harbour Bakery.",
+    context: HARBOUR_BAKERY_COSTS,
+    markScheme: [
+      "Model answer (full marks) from the teacher's lesson resources. Credit any valid alternative impacts developed in the same way. Students should develop two chains of analysis using the case study.",
+      "Key figures: net profit falls from £30,000 (£100,000 - £70,000) to £15,000 (£100,000 - £85,000); net profit margin falls from 15% to 7.5%.",
+      "One impact is a fall in net profit from £30,000 to £15,000, assuming no other expenses. This means Harbour Bakery's net profit margin falls from 15% to 7.5%. As a result, this leads to less retained profit available to replace its ovens. Therefore, future expansion may be delayed.",
+      "Another impact is that Harbour Bakery may increase the prices of its bread to cover higher energy bills and rent. This means customers may switch to cheaper competitors. As a result, this leads to lower sales revenue. Therefore, net profit could fall even further.",
+    ].join("\n"),
+  },
+  {
+    id: "t2-profit-justify-arr",
+    theme: 2,
+    topic: "Making financial decisions",
+    section: "Profitability and ARR",
+    type: "justify",
+    marks: 9,
+    question: "Harbour Bakery is considering two options:\nOption 1: Buy an energy-efficient oven for £20,000. Forecast ARR: 20%. It reduces energy costs but does not increase production capacity.\nOption 2: Buy a larger oven for £30,000. Forecast ARR: 25%. It increases production capacity but uses all available investment funds.\nJustify which one of these two options Harbour Bakery should choose.",
+    context: HARBOUR_BAKERY_INVEST,
+    markScheme: [
+      "Model answer (full marks) from the teacher's lesson resources. Either option can be justified; credit a well-supported case for Option 2 equally.",
+      "I would choose Option 1, the energy-efficient oven. It reduces energy costs, which means operating expenses could fall. As a result, net profit may improve. It also leaves £10,000 available for emergencies, reducing the risk of cash flow problems.",
+      "However, Option 2 offers a higher ARR of 25% compared with 20% and increases capacity. This means the bakery could meet growing demand and increase revenue. However, spending all £30,000 leaves no cash reserve, increasing financial risk if sales forecasts are inaccurate.",
+      "Overall, I would choose Option 1 because rising energy costs are an immediate concern and preserving cash is important. However, this depends on whether demand exceeds current capacity. If extra sales are reliable and alternative emergency funding is available, Option 2 may generate greater long-term profit. Therefore, Option 1 is the safer choice under the current circumstances.",
+    ].join("\n"),
   },
   {
     id: "t2-evaluate-lean",

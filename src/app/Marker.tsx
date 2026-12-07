@@ -142,7 +142,22 @@ export default function Marker({ questions }: { questions: PracticeQuestion[] })
   }
 
   const canSubmit = !loading && !reading && answer.trim().length > 0 && current.question.trim().length >= 5;
-  const themes = [1, 2] as const;
+  // One dropdown group per theme, then one per sub-section (e.g. "Profitability
+  // and ARR") within that theme, in the order sections first appear.
+  const groups = useMemo(() => {
+    const out: { label: string; questions: PracticeQuestion[] }[] = [];
+    for (const theme of [1, 2] as const) {
+      const themeLabel = theme === 1 ? "Theme 1: Investigating small business" : "Theme 2: Building a business";
+      const inTheme = questions.filter((q) => q.theme === theme);
+      const general = inTheme.filter((q) => !q.section);
+      if (general.length) out.push({ label: themeLabel, questions: general });
+      const sections = [...new Set(inTheme.map((q) => q.section).filter((s): s is string => !!s))];
+      for (const section of sections) {
+        out.push({ label: `Theme ${theme}: ${section}`, questions: inTheme.filter((q) => q.section === section) });
+      }
+    }
+    return out;
+  }, [questions]);
 
   return (
     <div className="marker">
@@ -161,9 +176,9 @@ export default function Marker({ questions }: { questions: PracticeQuestion[] })
             <label className="field">
               <span>Choose a question</span>
               <select value={practiceId} onChange={(e) => { setPracticeId(e.target.value); resetAttempts(); setAnswer(""); }}>
-                {themes.map((theme) => (
-                  <optgroup key={theme} label={theme === 1 ? "Theme 1: Investigating small business" : "Theme 2: Building a business"}>
-                    {questions.filter((q) => q.theme === theme).map((q) => (
+                {groups.map((g) => (
+                  <optgroup key={g.label} label={g.label}>
+                    {g.questions.map((q) => (
                       <option key={q.id} value={q.id}>
                         ({q.marks}) {q.question.split("\n")[0].slice(0, 80)}
                         {q.question.length > 80 ? "…" : ""}

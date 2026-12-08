@@ -60,6 +60,13 @@ export default function Marker({ questions }: { questions: PracticeQuestion[] })
   const [attempts, setAttempts] = useState<Attempt[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Students must type their answer: pasting or dropping text into the answer
+  // box is blocked (the photo option still fills it in).
+  const [pasteBlocked, setPasteBlocked] = useState(false);
+  const blockPaste = (e: { preventDefault: () => void }) => {
+    e.preventDefault();
+    setPasteBlocked(true);
+  };
   const [remaining, setRemaining] = useState<number | null>(null);
   const [reading, setReading] = useState(false);
   const [fromPhoto, setFromPhoto] = useState(false);
@@ -239,7 +246,21 @@ export default function Marker({ questions }: { questions: PracticeQuestion[] })
 
         <label className="field">
           <span>{latest ? "Your redraft" : "Your answer"}</span>
-          <textarea className="answer" rows={10} maxLength={LIMITS.answer} value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder="Write your answer as you would in the exam" />
+          <textarea
+            className="answer"
+            rows={10}
+            maxLength={LIMITS.answer}
+            value={answer}
+            onChange={(e) => setAnswer(e.target.value)}
+            onPaste={blockPaste}
+            onDrop={blockPaste}
+            onBeforeInput={(e) => {
+              const type = (e.nativeEvent as InputEvent).inputType;
+              if (type === "insertFromPaste" || type === "insertFromDrop" || type === "insertFromPasteAsQuotation") blockPaste(e);
+            }}
+            placeholder="Write your answer as you would in the exam"
+          />
+          {pasteBlocked && <span className="hint paste-blocked" role="status">Pasting is turned off. Type your answer in your own words.</span>}
           <span className="hint">{wordCount(answer)} words</span>
         </label>
 

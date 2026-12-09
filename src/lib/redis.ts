@@ -86,9 +86,9 @@ type NodeRedis = ReturnType<typeof createClient>;
 // Fail fast instead of waiting forever when the database can't be reached.
 const TIMEOUT_MS = 4000;
 
-function withTimeout<T>(promise: Promise<T>): Promise<T> {
+function withTimeout<T>(promise: Promise<T>, ms = TIMEOUT_MS): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("The database didn't answer in time.")), TIMEOUT_MS);
+    const timer = setTimeout(() => reject(new Error("The database didn't answer in time.")), ms);
     promise.then(
       (value) => {
         clearTimeout(timer);
@@ -102,38 +102,101 @@ function withTimeout<T>(promise: Promise<T>): Promise<T> {
   });
 }
 
+// A short, password-free description of a connection error, for the screen.
+function describe(err: unknown, url: string): string {
+  let where = "";
+  try {
+    const u = new URL(url);
+    where = ` [${u.protocol}//${u.hostname}:${u.port || "6379"}]`;
+  } catch {
+    where = " [the REDIS_URL setting isn't a valid address]";
+  }
+  const e = err as { code?: string; message?: string } | undefined;
+  const text = [e?.code, e?.message].filter(Boolean).join(": ") || String(err);
+  return text.replace(/\/\/[^@\s]*@/g, "//") + where;
+}
+
+function otherScheme(url: string): string {
+  return url.startsWith("rediss://") ? "redis://" + url.slice(9) : "rediss://" + url.slice(8);
+}
+
 class NodeRedisKV implements KV {
   private ready: Promise<NodeRedis> | null = null;
+  private working: string | null = null;
   constructor(private url: string) {}
 
-  // Connect once per server instance. If connecting fails, give up quickly
-  // and try again on the next request.
+  private attempt(url: string): Promise<NodeRedis> {
+    let lastError: unknown = null;
+    const client = createClient({
+      url,
+      disableOfflineQueue: true,
+      socket: {
+        connectTimeout: 3000,
+        reconnectStrategy: (retries: number, cause: Error) => {
+          lastError = cause;
+          return retries >= 1 ? new Error(describe(cause, url)) : 200;
+        },
+      },
+    });
+    client.on("error", (err) => {
+      lastError = err;
+      console.error("Redis error", describe(err, url));
+    });
+    client.on("end", () => {
+      this.ready = null;
+    });
+    return new Promise<NodeRedis>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        client.destroy?.();
+        reject(new Error(lastError ? describe(lastError, url) : `The database didn't answer in time.${describe("", url)}`));
+      }, TIMEOUT_MS);
+      client.connect().then(
+        () => {
+          clearTimeout(timer);
+          resolve(client as NodeRedis);
+        },
+        (err) => {
+          clearTimeout(timer);
+          client.destroy?.();
+          reject(new Error(describe(lastError ?? err, url)));
+        },
+      );
+    });
+  }
+
+  // Connect once per server instance. If the address fails, try it once with
+  // the other scheme (secure / not secure), since that's the usual mismatch.
   private client(): Promise<NodeRedis> {
     if (!this.ready) {
-      const client = createClient({
-        url: this.url,
-        disableOfflineQueue: true,
-        socket: {
-          connectTimeout: 3000,
-          reconnectStrategy: (retries: number) => (retries >= 2 ? new Error("Couldn't connect to the database.") : 200),
+      const first = this.working ?? this.url;
+      const ready = this.attempt(first).catch((err) => {
+        if (this.working) throw err;
+        const second = otherScheme(first);
+        return this.attempt(second).then(
+          (c) => {
+            this.working = second;
+            return c;
+          },
+          () => {
+            throw err;
+          },
+        );
+      });
+      ready.then(
+        () => {
+          this.working ??= first;
         },
-      });
-      client.on("error", (err) => console.error("Redis error", err));
-      client.on("end", () => {
-        this.ready = null;
-      });
-      const ready = withTimeout(client.connect().then(() => client as NodeRedis));
-      ready.catch(() => {
-        this.ready = null;
-        client.destroy?.();
-      });
+        () => {
+          this.ready = null;
+        },
+      );
       this.ready = ready;
     }
     return this.ready;
   }
 
   private async run<T>(fn: (client: NodeRedis) => Promise<T>): Promise<T> {
-    return withTimeout(this.client().then(fn));
+    return withTimeout(this.client().then(fn), TIMEOUT_MS * 2 + 1000);
   }
 
   private parse<T>(raw: string | null | undefined): T | null {

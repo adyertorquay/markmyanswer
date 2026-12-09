@@ -42,6 +42,7 @@ async function TeacherGate() {
     theme: q.theme,
     section: q.section,
     marks: q.marks,
+    type: q.type,
     question: q.question,
   }));
   return <TeacherApp questions={questions} />;

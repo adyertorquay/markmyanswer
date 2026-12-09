@@ -75,3 +75,7 @@
   html.printing .print-root { position: static; visibility: visible; }
   html.printing .print-root .label { padding: 0; }
 }
+
+.add-question .actions { margin: 4px 0 12px; }
+.add-question .primary.read { margin-bottom: 14px; }
+.own-question { margin-bottom: 14px; }

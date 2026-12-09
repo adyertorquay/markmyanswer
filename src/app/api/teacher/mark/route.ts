@@ -14,7 +14,18 @@ export const maxDuration = 120;
 
 const BodySchema = z.object({
   code: z.string().regex(STUDENT_CODE),
-  questionId: z.string().max(100),
+  // A practice question from the site, or the teacher's own question (read
+  // from a photo and kept on their phone), sent in full each time.
+  questionId: z.string().max(100).optional(),
+  custom: z
+    .object({
+      id: z.string().regex(/^c-[a-z0-9-]{8,40}$/),
+      question: z.string().trim().min(5).max(LIMITS.question),
+      context: z.string().max(LIMITS.context).optional(),
+      type: z.string(),
+      marks: z.number().int().min(1).max(12),
+    })
+    .optional(),
   // Either a photo of the answer, or (to fix a misread word) the corrected text.
   photo: z.object({ mediaType: z.enum(PHOTO_TYPES), data: z.string().min(100).max(4_000_000) }).optional(),
   answer: z.string().trim().min(1).max(LIMITS.answer).optional(),
@@ -38,9 +49,16 @@ export async function POST(request: Request) {
   }
   if (!body.photo && !body.answer) return error(400, "Please take a photo of the answer.");
 
-  const question = getPracticeQuestion(body.questionId);
+  const question = body.custom
+    ? { ...body.custom, markScheme: undefined }
+    : body.questionId
+      ? getPracticeQuestion(body.questionId)
+      : undefined;
   const type = question && getQuestionType(question.type);
   if (!question || !type) return error(400, "Please choose a question.");
+  if (!type.marks.includes(question.marks)) {
+    return error(400, `${type.label} questions are worth ${type.marks.join(" or ")} marks.`);
+  }
 
   const limit = await getLimiter().checkTeacher();
   if (!limit.ok) {

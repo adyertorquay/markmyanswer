@@ -759,15 +759,28 @@ function Label({ result, question }: { result: MarkResult; question?: TeacherQue
         {previous !== undefined ? `${previous}/${f.max_mark} → ${f.mark}/${f.max_mark}` : `${f.mark}/${f.max_mark}`}
         {f.level ? <span> Level {f.level}</span> : null}
       </p>
-      {f.what_earned_marks[0] && (
-        <p className="label-good"><strong>WWW:</strong> {f.what_earned_marks[0]}</p>
+      {f.since_last_attempt && <p className="label-change">{f.since_last_attempt}</p>}
+      {f.summary && <p>{f.summary}</p>}
+      {f.what_earned_marks.length > 0 && (
+        <>
+          <p className="label-sub"><strong>What went well:</strong></p>
+          <ul>{f.what_earned_marks.map((s, i) => <li key={i}>{s}</li>)}</ul>
+        </>
       )}
       {f.how_to_improve.length > 0 && (
         <>
           <p className="label-sub"><strong>Next steps:</strong></p>
-          <ol>{f.how_to_improve.slice(0, 2).map((s, i) => <li key={i}>{s}</li>)}</ol>
+          <ol>{f.how_to_improve.map((s, i) => <li key={i}>{s}</li>)}</ol>
         </>
       )}
+      {f.model_upgrade && (
+        <div className="label-upgrade">
+          <p className="label-sub"><strong>Make it better:</strong></p>
+          <p><em>You wrote:</em> &ldquo;{f.model_upgrade.original}&rdquo;</p>
+          <p><em>Try:</em> &ldquo;{f.model_upgrade.improved}&rdquo;</p>
+        </div>
+      )}
+      {f.examiner_tip && <p><strong>Examiner tip:</strong> {f.examiner_tip}</p>}
       <p className="label-foot">MarkMyAnswer · {result.code}</p>
     </div>
   );

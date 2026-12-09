@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import * as z from "zod/v4";
+import { sharedStorageMissing } from "@/lib/redis";
 import { getLimiter, identifyVisitor } from "@/lib/ratelimit";
 import {
   hashPassword,
@@ -22,6 +23,9 @@ const BodySchema = z.object({
 export async function POST(request: Request) {
   if (!teacherModeEnabled()) {
     return Response.json({ error: "Teacher mode isn't switched on yet." }, { status: 503 });
+  }
+  if (sharedStorageMissing()) {
+    return Response.json({ error: "Teacher accounts need the Upstash database, which isn't connected to this site. Please check Vercel → Storage." }, { status: 503 });
   }
   let body: z.infer<typeof BodySchema>;
   try {

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { Redis } from "@upstash/redis";
+import type { Redis } from "@upstash/redis";
+import { getRedis } from "./redis";
 import { MODEL, type Feedback, type MarkRequest } from "./marker";
 
 // The same answer to the same question always gets the same feedback. Marking
@@ -42,11 +43,8 @@ let cache: FeedbackCache | null = null;
 
 export function getFeedbackCache(): FeedbackCache {
   if (!cache) {
-    const env = process.env;
-    const hasUpstash =
-      (env.UPSTASH_REDIS_REST_URL || env.KV_REST_API_URL) &&
-      (env.UPSTASH_REDIS_REST_TOKEN || env.KV_REST_API_TOKEN);
-    cache = hasUpstash ? new UpstashCache(Redis.fromEnv()) : new MemoryCache();
+    const redis = getRedis();
+    cache = redis ? new UpstashCache(redis) : new MemoryCache();
   }
   return cache;
 }

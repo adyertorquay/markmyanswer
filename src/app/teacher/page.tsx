@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { connection } from "next/server";
 import { PRACTICE_QUESTIONS } from "@/lib/questions";
+import { sharedStorageMissing } from "@/lib/redis";
 import { currentTeacher, teacherModeEnabled } from "@/lib/teacher";
 import TeacherApp, { type TeacherQuestion } from "./TeacherApp";
 import TeacherLogin from "./TeacherLogin";
@@ -29,6 +30,17 @@ async function TeacherGate() {
         <section className="card">
           <h1 className="teacher-title">Teacher mode</h1>
           <p>Teacher mode isn&apos;t switched on yet. Add a <strong>TEACHER_PASSWORD</strong> (at least 8 characters) in the Vercel project settings, then redeploy. Teachers use it as the sign-up code to create their own accounts.</p>
+        </section>
+      </main>
+    );
+  }
+
+  if (sharedStorageMissing()) {
+    return (
+      <main className="page">
+        <section className="card">
+          <h1 className="teacher-title">Teacher mode</h1>
+          <p>Teacher accounts are saved in the site&apos;s Upstash database, but it isn&apos;t connected to this site yet. In Vercel, open the project, go to <strong>Storage</strong>, connect the Upstash database, then redeploy.</p>
         </section>
       </main>
     );

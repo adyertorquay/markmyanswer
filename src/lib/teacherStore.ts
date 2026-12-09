@@ -1,5 +1,4 @@
-import type { Redis } from "@upstash/redis";
-import { getRedis } from "./redis";
+import { getKV, type KV } from "./redis";
 import type { Feedback } from "./marker";
 
 // Teacher mode keeps, per teacher account:
@@ -48,7 +47,7 @@ const attemptsKey = (teacher: string, code: string) => `mma:teacher:attempts:${t
 const legacyKey = (code: string) => `mma:teacher:attempts:${code}`;
 
 class UpstashStore implements TeacherStore {
-  constructor(private redis: Redis) {}
+  constructor(private redis: KV) {}
 
   async attempts(teacher: string, code: string, questionId: string) {
     return (
@@ -60,13 +59,13 @@ class UpstashStore implements TeacherStore {
 
   async save(teacher: string, code: string, questionId: string, attempts: StoredAttempt[]) {
     const key = attemptsKey(teacher, code);
-    await this.redis.hset(key, { [questionId]: attempts.slice(-KEEP_ATTEMPTS) });
+    await this.redis.hset(key, questionId, attempts.slice(-KEEP_ATTEMPTS));
     await this.redis.expire(key, TTL_SECONDS);
   }
 
   async all(teacher: string, code: string) {
-    const legacy = (await this.redis.hgetall<Record<string, StoredAttempt[]>>(legacyKey(code))) ?? {};
-    const own = (await this.redis.hgetall<Record<string, StoredAttempt[]>>(attemptsKey(teacher, code))) ?? {};
+    const legacy = await this.redis.hgetall<StoredAttempt[]>(legacyKey(code));
+    const own = await this.redis.hgetall<StoredAttempt[]>(attemptsKey(teacher, code));
     return { ...legacy, ...own };
   }
 
@@ -75,7 +74,7 @@ class UpstashStore implements TeacherStore {
   }
 
   async createUser(username: string, user: TeacherUser) {
-    return (await this.redis.set(`mma:teacher:user:${username}`, user, { nx: true })) === "OK";
+    return this.redis.set(`mma:teacher:user:${username}`, user, { nx: true });
   }
 
   async updateUser(username: string, user: TeacherUser) {
@@ -140,7 +139,7 @@ const holder = globalThis as unknown as { __mmaTeacherStore?: TeacherStore };
 export function getTeacherStore(): TeacherStore {
   let store = holder.__mmaTeacherStore;
   if (!store) {
-    const redis = getRedis();
+    const redis = getKV();
     store = redis ? new UpstashStore(redis) : new MemoryStore();
     holder.__mmaTeacherStore = store;
   }

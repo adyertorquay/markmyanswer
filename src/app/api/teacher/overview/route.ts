@@ -1,11 +1,11 @@
 import * as z from "zod/v4";
-import { currentTeacher, STUDENT_CODE } from "@/lib/teacher";
+import { currentTeacher, STUDENT_CODE, databaseError } from "@/lib/teacher";
 import { getTeacherStore } from "@/lib/teacherStore";
 
 const BodySchema = z.object({ codes: z.array(z.string().regex(STUDENT_CODE)).max(200) });
 
 // Marks only (no answers) for every student code in one class.
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   const teacher = await currentTeacher();
   if (!teacher) return Response.json({ error: "Please sign in again." }, { status: 401 });
   let body: z.infer<typeof BodySchema>;
@@ -29,4 +29,12 @@ export async function POST(request: Request) {
     }),
   );
   return Response.json({ students: Object.fromEntries(students) });
+}
+
+export async function POST(request: Request) {
+  try {
+    return await handlePOST(request);
+  } catch (err) {
+    return databaseError(err);
+  }
 }

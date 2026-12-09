@@ -10,6 +10,7 @@ import {
   signUpCodeMatches,
   teacherModeEnabled,
   USERNAME,
+  databaseError,
 } from "@/lib/teacher";
 import { getTeacherStore } from "@/lib/teacherStore";
 
@@ -20,7 +21,7 @@ const BodySchema = z.object({
 });
 
 // Creating an account needs the school's sign-up code (TEACHER_PASSWORD).
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   if (!teacherModeEnabled()) {
     return Response.json({ error: "Teacher mode isn't switched on yet." }, { status: 503 });
   }
@@ -59,4 +60,12 @@ export async function POST(request: Request) {
 
   await signInTeacher(username);
   return Response.json({ username, encSalt });
+}
+
+export async function POST(request: Request) {
+  try {
+    return await handlePOST(request);
+  } catch (err) {
+    return databaseError(err);
+  }
 }

@@ -65,7 +65,12 @@ export async function currentTeacher(): Promise<string | null> {
   if (!safeEqual(signature, sign(`${username}.${expires}`))) return null;
   if (Number(expires) < Date.now()) return null;
   // An account that has been deleted can't keep using an old cookie.
-  if (!(await getTeacherStore().user(username))) return null;
+  try {
+    if (!(await getTeacherStore().user(username))) return null;
+  } catch (err) {
+    console.error("Checking teacher account failed", err);
+    return null;
+  }
   return username;
 }
 
@@ -82,4 +87,14 @@ export async function signInTeacher(username: string) {
 
 export async function signOutTeacher() {
   (await cookies()).delete(TEACHER_COOKIE);
+}
+
+// Shown when the database can't be reached, with the reason to help fix it.
+export function databaseError(err: unknown) {
+  console.error("Teacher database error", err);
+  const reason = err instanceof Error ? err.message : String(err);
+  return Response.json(
+    { error: `Couldn't reach the site's database, so please try again in a minute. (${reason})` },
+    { status: 503 },
+  );
 }

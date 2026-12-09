@@ -161,12 +161,40 @@ class MemoryLimiter implements Limiter {
   }
 }
 
+// If the database can't be reached, keep the site working with per-server
+// limits rather than blocking every student.
+class FailSafeLimiter implements Limiter {
+  constructor(private shared: Limiter, private fallback: Limiter) {}
+
+  private async safely<T>(run: (l: Limiter) => Promise<T>): Promise<T> {
+    try {
+      return await run(this.shared);
+    } catch (err) {
+      console.error("Rate limit database unavailable, using memory", err);
+      return run(this.fallback);
+    }
+  }
+
+  check(visitor: Visitor) {
+    return this.safely((l) => l.check(visitor));
+  }
+  checkPhoto(visitor: Visitor) {
+    return this.safely((l) => l.checkPhoto(visitor));
+  }
+  checkTeacher(teacher: string) {
+    return this.safely((l) => l.checkTeacher(teacher));
+  }
+  checkTeacherLogin(network: string) {
+    return this.safely((l) => l.checkTeacherLogin(network));
+  }
+}
+
 let limiter: Limiter | null = null;
 
 export function getLimiter(): Limiter {
   if (!limiter) {
     const redis = getKV();
-    limiter = redis ? new UpstashLimiter(redis) : new MemoryLimiter();
+    limiter = redis ? new FailSafeLimiter(new UpstashLimiter(redis), new MemoryLimiter()) : new MemoryLimiter();
   }
   return limiter;
 }

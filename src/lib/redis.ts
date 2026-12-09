@@ -83,21 +83,57 @@ class UpstashKV implements KV {
 
 type NodeRedis = ReturnType<typeof createClient>;
 
+// Fail fast instead of waiting forever when the database can't be reached.
+const TIMEOUT_MS = 4000;
+
+function withTimeout<T>(promise: Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("The database didn't answer in time.")), TIMEOUT_MS);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
 class NodeRedisKV implements KV {
   private ready: Promise<NodeRedis> | null = null;
   constructor(private url: string) {}
 
-  // Connect once per server instance, and reconnect if the connection drops.
+  // Connect once per server instance. If connecting fails, give up quickly
+  // and try again on the next request.
   private client(): Promise<NodeRedis> {
     if (!this.ready) {
-      const client = createClient({ url: this.url, socket: { connectTimeout: 5000 } });
+      const client = createClient({
+        url: this.url,
+        disableOfflineQueue: true,
+        socket: {
+          connectTimeout: 3000,
+          reconnectStrategy: (retries: number) => (retries >= 2 ? new Error("Couldn't connect to the database.") : 200),
+        },
+      });
       client.on("error", (err) => console.error("Redis error", err));
-      this.ready = client.connect().then(() => client as NodeRedis);
-      this.ready.catch(() => {
+      client.on("end", () => {
         this.ready = null;
       });
+      const ready = withTimeout(client.connect().then(() => client as NodeRedis));
+      ready.catch(() => {
+        this.ready = null;
+        client.destroy?.();
+      });
+      this.ready = ready;
     }
     return this.ready;
+  }
+
+  private async run<T>(fn: (client: NodeRedis) => Promise<T>): Promise<T> {
+    return withTimeout(this.client().then(fn));
   }
 
   private parse<T>(raw: string | null | undefined): T | null {
@@ -110,33 +146,36 @@ class NodeRedisKV implements KV {
   }
 
   async get<T>(key: string) {
-    return this.parse<T>(await (await this.client()).get(key));
+    return this.parse<T>(await this.run((c) => c.get(key)));
   }
   async set(key: string, value: unknown, options: { ex?: number; nx?: boolean } = {}) {
-    const result = await (await this.client()).set(key, JSON.stringify(value), {
-      ...(options.ex ? { EX: options.ex } : {}),
-      ...(options.nx ? { NX: true as const } : {}),
-    });
+    const result = await this.run((c) =>
+      c.set(key, JSON.stringify(value), {
+        ...(options.ex ? { EX: options.ex } : {}),
+        ...(options.nx ? { NX: true as const } : {}),
+      }),
+    );
     return result === "OK";
   }
   async hget<T>(key: string, field: string) {
-    return this.parse<T>(await (await this.client()).hGet(key, field));
+    return this.parse<T>(await this.run((c) => c.hGet(key, field)));
   }
   async hset(key: string, field: string, value: unknown) {
-    await (await this.client()).hSet(key, field, JSON.stringify(value));
+    await this.run((c) => c.hSet(key, field, JSON.stringify(value)));
   }
   async hgetall<T>(key: string) {
-    const raw = await (await this.client()).hGetAll(key);
-    return Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, this.parse<T>(v) as T]));
+    const raw = await this.run((c) => c.hGetAll(key));
+    return Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, this.parse<T>(v as string) as T]));
   }
   async expire(key: string, seconds: number) {
-    await (await this.client()).expire(key, seconds);
+    await this.run((c) => c.expire(key, seconds));
   }
   async incr(key: string, ttlSeconds: number) {
-    const client = await this.client();
-    const count = await client.incr(key);
-    if (count === 1) await client.expire(key, ttlSeconds);
-    return count;
+    return this.run(async (c) => {
+      const count = await c.incr(key);
+      if (count === 1) await c.expire(key, ttlSeconds);
+      return count;
+    });
   }
 }
 

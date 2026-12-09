@@ -27,6 +27,7 @@ export default function Home() {
           and check with your teacher if you&apos;re unsure. Not affiliated with or endorsed by Pearson Edexcel.
         </p>
         <p>Please don&apos;t include your name or any personal details in your answers.</p>
+        <p><a href="/teacher">Teachers: scan, mark and print feedback labels</a></p>
       </footer>
     </main>
   );

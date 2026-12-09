@@ -1,0 +1,48 @@
+import type { Metadata } from "next";
+import { Suspense } from "react";
+import { connection } from "next/server";
+import { PRACTICE_QUESTIONS } from "@/lib/questions";
+import { isTeacher, teacherModeEnabled } from "@/lib/teacher";
+import TeacherApp, { type TeacherQuestion } from "./TeacherApp";
+import TeacherLogin from "./TeacherLogin";
+import "./teacher.css";
+
+export const metadata: Metadata = {
+  title: "Teacher mode | MarkMyAnswer",
+  robots: { index: false, follow: false },
+};
+
+export default function TeacherPage() {
+  return (
+    <Suspense fallback={<main className="page"><p className="hint center">Loading…</p></main>}>
+      <TeacherGate />
+    </Suspense>
+  );
+}
+
+async function TeacherGate() {
+  // Read the password setting and sign-in at request time, not when the site is built.
+  await connection();
+  if (!teacherModeEnabled()) {
+    return (
+      <main className="page">
+        <section className="card">
+          <h1 className="teacher-title">Teacher mode</h1>
+          <p>Teacher mode isn&apos;t switched on yet. Add a <strong>TEACHER_PASSWORD</strong> (at least 8 characters) in the Vercel project settings, then redeploy.</p>
+        </section>
+      </main>
+    );
+  }
+
+  if (!(await isTeacher())) return <TeacherLogin />;
+
+  // Only what the teacher page needs: no case studies or mark schemes.
+  const questions: TeacherQuestion[] = PRACTICE_QUESTIONS.map((q) => ({
+    id: q.id,
+    theme: q.theme,
+    section: q.section,
+    marks: q.marks,
+    question: q.question,
+  }));
+  return <TeacherApp questions={questions} />;
+}

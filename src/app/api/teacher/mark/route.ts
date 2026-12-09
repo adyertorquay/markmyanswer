@@ -5,7 +5,7 @@ import { markAnswer, MarkingRefusedError, type MarkRequest } from "@/lib/marker"
 import { getPracticeQuestion } from "@/lib/questions";
 import { getLimiter } from "@/lib/ratelimit";
 import { getQuestionType, LIMITS } from "@/lib/spec";
-import { isTeacher, STUDENT_CODE } from "@/lib/teacher";
+import { currentTeacher, STUDENT_CODE } from "@/lib/teacher";
 import { getTeacherStore, type StoredAttempt } from "@/lib/teacherStore";
 import { NoAnswerFoundError, PHOTO_TYPES, transcribeAnswer } from "@/lib/transcribe";
 
@@ -39,7 +39,8 @@ function error(status: number, message: string) {
 }
 
 export async function POST(request: Request) {
-  if (!(await isTeacher())) return error(401, "Please sign in again.");
+  const teacher = await currentTeacher();
+  if (!teacher) return error(401, "Please sign in again.");
 
   let body: z.infer<typeof BodySchema>;
   try {
@@ -60,7 +61,7 @@ export async function POST(request: Request) {
     return error(400, `${type.label} questions are worth ${type.marks.join(" or ")} marks.`);
   }
 
-  const limit = await getLimiter().checkTeacher();
+  const limit = await getLimiter().checkTeacher(teacher);
   if (!limit.ok) {
     const messages = {
       burst: "That's a lot of marking in one minute. Wait a moment, then try again.",
@@ -78,7 +79,7 @@ export async function POST(request: Request) {
       : body.answer!;
 
     const store = getTeacherStore();
-    const history = await store.attempts(body.code, question.id);
+    const history = await store.attempts(teacher, body.code, question.id);
     if (body.correction) history.pop();
     const previous = history.at(-1);
 
@@ -105,7 +106,7 @@ export async function POST(request: Request) {
 
     const attempt: StoredAttempt = { answer, feedback, at: new Date().toISOString() };
     const attempts = [...history, attempt];
-    await store.save(body.code, question.id, attempts);
+    await store.save(teacher, body.code, question.id, attempts);
 
     return Response.json({
       answer,

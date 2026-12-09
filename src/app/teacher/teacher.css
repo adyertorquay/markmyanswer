@@ -3,7 +3,7 @@
 .teacher-title { font-size: 1.5rem; margin: 0 0 8px; }
 .teacher h2 { font-size: 1.15rem; margin: 0 0 12px; }
 
-.teacher input:not([type]), .card input[type="password"], .teacher input[type="text"] {
+.teacher input:not([type]), .card input[type="password"], .card input[type="text"] {
   font: inherit; color: var(--text); background: var(--surface);
   border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; width: 100%;
 }
@@ -79,3 +79,8 @@
 .add-question .actions { margin: 4px 0 12px; }
 .add-question .primary.read { margin-bottom: 14px; }
 .own-question { margin-bottom: 14px; }
+
+.teacher-user { font-size: 0.88rem; color: var(--muted); text-align: right; }
+.sync { display: block; font-size: 0.78rem; }
+.sync-saved { color: var(--good); }
+.sync-error { color: var(--bad); }

@@ -3,7 +3,8 @@ import { Redis } from "@upstash/redis";
 // Finds the Upstash database settings. Depending on how the database was
 // connected in Vercel, they can be named UPSTASH_REDIS_REST_URL/TOKEN,
 // KV_REST_API_URL/TOKEN, or either of those with a custom prefix (for example
-// STORAGE_KV_REST_API_URL). Read-only tokens are skipped.
+// STORAGE_KV_REST_API_URL), or only an Upstash REDIS_URL / KV_URL connection
+// string. Read-only tokens are skipped.
 function findConfig(): { url: string; token: string } | null {
   const env = process.env;
   const pairs: [string, string][] = [
@@ -21,6 +22,20 @@ function findConfig(): { url: string; token: string } | null {
     const url = env[urlName];
     const token = env[tokenName];
     if (url && token) return { url, token };
+  }
+  // Some integrations only set a connection string such as
+  // rediss://default:TOKEN@name.upstash.io:6379 (REDIS_URL or KV_URL). For
+  // Upstash, the same host and token work for the REST API.
+  for (const name of Object.keys(env)) {
+    if (!/(^|_)(REDIS_URL|KV_URL)$/.test(name)) continue;
+    try {
+      const parsed = new URL(env[name] ?? "");
+      if (parsed.hostname.endsWith(".upstash.io") && parsed.password) {
+        return { url: `https://${parsed.hostname}`, token: decodeURIComponent(parsed.password) };
+      }
+    } catch {
+      // Not a URL.
+    }
   }
   return null;
 }

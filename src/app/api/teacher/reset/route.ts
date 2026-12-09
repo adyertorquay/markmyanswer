@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import * as z from "zod/v4";
 import { sharedStorageMissing } from "@/lib/redis";
 import { getLimiter, identifyVisitor } from "@/lib/ratelimit";
-import { hashPassword, MIN_PASSWORD, normaliseUsername, signInTeacher, signUpCodeMatches, teacherModeEnabled } from "@/lib/teacher";
+import { hashPassword, MIN_PASSWORD, normaliseUsername, signInTeacher, signUpCodeMatches, teacherModeEnabled, databaseError } from "@/lib/teacher";
 import { getTeacherStore } from "@/lib/teacherStore";
 
 const BodySchema = z.object({
@@ -15,7 +15,7 @@ const BodySchema = z.object({
 // class lists were locked with the old password, so the browser re-locks them
 // with the new one if this device still has the old key, otherwise they are
 // cleared and can be imported again.
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   if (!teacherModeEnabled()) {
     return Response.json({ error: "Teacher mode isn't switched on yet." }, { status: 503 });
   }
@@ -48,4 +48,12 @@ export async function POST(request: Request) {
   await store.updateUser(username, { ...user, ...(await hashPassword(body.password)), encSalt });
   await signInTeacher(username);
   return Response.json({ username, encSalt });
+}
+
+export async function POST(request: Request) {
+  try {
+    return await handlePOST(request);
+  } catch (err) {
+    return databaseError(err);
+  }
 }

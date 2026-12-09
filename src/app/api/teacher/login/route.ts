@@ -1,12 +1,12 @@
 import * as z from "zod/v4";
 import { sharedStorageMissing } from "@/lib/redis";
 import { getLimiter, identifyVisitor } from "@/lib/ratelimit";
-import { normaliseUsername, signInTeacher, signOutTeacher, teacherModeEnabled, verifyPassword } from "@/lib/teacher";
+import { normaliseUsername, signInTeacher, signOutTeacher, teacherModeEnabled, verifyPassword, databaseError } from "@/lib/teacher";
 import { getTeacherStore } from "@/lib/teacherStore";
 
 const BodySchema = z.object({ username: z.string().max(64), password: z.string().max(200) });
 
-export async function POST(request: Request) {
+async function handlePOST(request: Request) {
   if (!teacherModeEnabled()) {
     return Response.json({ error: "Teacher mode isn't switched on yet." }, { status: 503 });
   }
@@ -36,4 +36,12 @@ export async function POST(request: Request) {
 export async function DELETE() {
   await signOutTeacher();
   return Response.json({ ok: true });
+}
+
+export async function POST(request: Request) {
+  try {
+    return await handlePOST(request);
+  } catch (err) {
+    return databaseError(err);
+  }
 }

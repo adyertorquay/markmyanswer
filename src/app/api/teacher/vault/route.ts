@@ -1,5 +1,5 @@
 import * as z from "zod/v4";
-import { currentTeacher } from "@/lib/teacher";
+import { currentTeacher, databaseError } from "@/lib/teacher";
 import { getTeacherStore } from "@/lib/teacherStore";
 
 // The teacher's class lists and own questions, encrypted in their browser.
@@ -9,13 +9,13 @@ const BodySchema = z.object({
   data: z.string().max(2_000_000),
 });
 
-export async function GET() {
+async function handleGET() {
   const teacher = await currentTeacher();
   if (!teacher) return Response.json({ error: "Please sign in again." }, { status: 401 });
   return Response.json({ vault: await getTeacherStore().vault(teacher) });
 }
 
-export async function PUT(request: Request) {
+async function handlePUT(request: Request) {
   const teacher = await currentTeacher();
   if (!teacher) return Response.json({ error: "Please sign in again." }, { status: 401 });
   let body: z.infer<typeof BodySchema>;
@@ -27,4 +27,20 @@ export async function PUT(request: Request) {
   const updatedAt = new Date().toISOString();
   await getTeacherStore().saveVault(teacher, { ...body, updatedAt });
   return Response.json({ updatedAt });
+}
+
+export async function GET() {
+  try {
+    return await handleGET();
+  } catch (err) {
+    return databaseError(err);
+  }
+}
+
+export async function PUT(request: Request) {
+  try {
+    return await handlePUT(request);
+  } catch (err) {
+    return databaseError(err);
+  }
 }

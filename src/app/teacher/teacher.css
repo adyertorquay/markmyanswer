@@ -32,12 +32,15 @@
 /* The label itself: 58mm printable width on a 62mm Brother roll. */
 .label { width: 58mm; color: #000; font-family: Arial, Helvetica, sans-serif; font-size: 9pt; line-height: 1.25; }
 .label p { margin: 0 0 1.2mm; }
-.label ol { margin: 0 0 1.2mm; padding-left: 4mm; }
+.label ol, .label ul { margin: 0 0 1.2mm; padding-left: 4mm; }
 .label li { margin-bottom: 0.8mm; }
 .label-top { display: flex; justify-content: space-between; font-size: 10pt; border-bottom: 0.3mm solid #000; padding-bottom: 0.8mm; margin-bottom: 1.2mm; }
 .label-q { font-size: 8pt; font-style: italic; }
 .label-mark { font-size: 15pt; font-weight: 700; }
 .label-mark span { font-size: 9pt; font-weight: 400; margin-left: 2mm; }
+.label-change { font-style: italic; }
+.label-upgrade { border-left: 0.6mm solid #000; padding-left: 1.5mm; margin-bottom: 1.2mm; }
+.label-upgrade p { margin-bottom: 0.6mm; }
 .label-sub { margin-bottom: 0.5mm !important; }
 .label-foot { font-size: 6.5pt; color: #333; border-top: 0.2mm solid #000; padding-top: 0.6mm; margin-top: 1mm !important; }
 

@@ -8,8 +8,10 @@ export const TEACHER_COOKIE = "mma_teacher";
 const COOKIE_MAX_AGE = 60 * 60 * 24 * 30;
 
 // Student codes on the QR stickers: six characters with no look-alikes
-// (no 0/O, 1/I/L). They are random and hold no personal information.
-export const STUDENT_CODE = /^[A-HJ-KM-NP-Z2-9]{6}$/;
+// (no 0/O, 1/I/L), or a Toilet Pass Tracker code like TP-X7K9M2P4, so
+// students can use the QR code they already have. Both are random and hold
+// no personal information.
+export const STUDENT_CODE = /^(?:[A-HJ-KM-NP-Z2-9]{6}|TP-[A-Z2-9]{8})$/;
 
 export function teacherModeEnabled(): boolean {
   return (process.env.TEACHER_PASSWORD ?? "").length >= 8;

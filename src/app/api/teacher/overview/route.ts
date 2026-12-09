@@ -2,7 +2,7 @@ import * as z from "zod/v4";
 import { isTeacher, STUDENT_CODE } from "@/lib/teacher";
 import { getTeacherStore } from "@/lib/teacherStore";
 
-const BodySchema = z.object({ codes: z.array(z.string().regex(STUDENT_CODE)).max(60) });
+const BodySchema = z.object({ codes: z.array(z.string().regex(STUDENT_CODE)).max(200) });
 
 // Marks only (no answers) for every student code in one class.
 export async function POST(request: Request) {

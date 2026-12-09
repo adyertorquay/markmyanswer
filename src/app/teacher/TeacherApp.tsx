@@ -50,7 +50,7 @@ const QUESTIONS_KEY = "mma_teacher_questions_v1";
 const NEW_QUESTION = "__new";
 // Matches STUDENT_CODE on the server: no 0/O or 1/I/L.
 const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
-const CODE_RE = /^[A-HJ-KM-NP-Z2-9]{6}$/;
+const CODE_RE = /^(?:[A-HJ-KM-NP-Z2-9]{6}|TP-[A-Z2-9]{8})$/;
 const QR_PREFIX = "MMA:";
 
 function newCode(taken: Set<string>): string {
@@ -65,8 +65,39 @@ function newCode(taken: Set<string>): string {
 }
 
 function parseScan(text: string): string | null {
-  const code = text.trim().toUpperCase().replace(/^MMA[:-]?/, "");
+  const raw = text.trim().toUpperCase();
+  // Toilet Pass Tracker QR codes are used as they are (TP-XXXXXXXX).
+  const code = raw.startsWith("TP-") ? raw : raw.replace(/^MMA[:-]?/, "");
   return CODE_RE.test(code) ? code : null;
+}
+
+// Small CSV reader for the Toilet Pass Tracker export (quoted fields allowed).
+function parseCsv(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = "";
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === '"' && text[i + 1] === '"') {
+        field += '"';
+        i++;
+      } else if (c === '"') quoted = false;
+      else field += c;
+    } else if (c === '"') quoted = true;
+    else if (c === ",") {
+      row.push(field);
+      field = "";
+    } else if (c === "\n") {
+      row.push(field);
+      rows.push(row);
+      row = [];
+      field = "";
+    } else if (c !== "\r" && c !== "\uFEFF") field += c;
+  }
+  if (field || row.length) rows.push([...row, field]);
+  return rows;
 }
 
 function shortQuestion(q: TeacherQuestion, length = 90) {
@@ -632,9 +663,50 @@ function ClassesView({ classes, setClasses, ownQuestions, setOwnQuestions, onPri
   const [addNames, setAddNames] = useState("");
   const [message, setMessage] = useState<string | null>(null);
   const restoreRef = useRef<HTMLInputElement>(null);
+  const toiletRef = useRef<HTMLInputElement>(null);
+  const [toiletMessage, setToiletMessage] = useState<string | null>(null);
+
+  // Import the "Export for MarkMyAnswer" file from Toilet Pass Tracker: one
+  // class per class name, using the students' existing QR codes.
+  async function importToiletPass(file: File) {
+    try {
+      const [header, ...rows] = parseCsv(await file.text()).filter((r) => r.some((c) => c.trim()));
+      const col = (name: string) => header.findIndex((h) => h.trim().toLowerCase() === name);
+      const [first, last, cls, qr] = ["first_name", "last_name", "class_name", "qr_code"].map(col);
+      if (qr < 0 || first < 0) throw new Error("not a toilet pass export");
+      const byClass = new Map<string, Student[]>();
+      for (const r of rows) {
+        const code = (r[qr] ?? "").trim().toUpperCase();
+        const name = `${(r[first] ?? "").trim()} ${(r[last] ?? "").trim()}`.trim();
+        if (!CODE_RE.test(code) || !name) continue;
+        const className = (r[cls] ?? "").trim() || "Imported";
+        byClass.set(className, [...(byClass.get(className) ?? []), { code, name }]);
+      }
+      let next = [...classes];
+      let count = 0;
+      for (const [name, students] of byClass) {
+        count += students.length;
+        const existing = next.find((c) => c.name === name);
+        if (existing) {
+          // Update names and add new students; keep anyone already there.
+          const merged = existing.students.map((s) => students.find((x) => x.code === s.code) ?? s);
+          merged.push(...students.filter((x) => !existing.students.some((s) => s.code === x.code)));
+          next = next.map((c) => (c.id === existing.id ? { ...c, students: merged } : c));
+        } else {
+          next.push({ id: crypto.randomUUID(), name, students });
+        }
+      }
+      setClasses(next);
+      setToiletMessage(`Imported ${count} students in ${byClass.size} ${byClass.size === 1 ? "class" : "classes"} from Toilet Pass Tracker. They can use the QR codes they already have.`);
+    } catch {
+      setToiletMessage("That file couldn't be read. In Toilet Pass Tracker, go to Admin → Students and tap Export for MarkMyAnswer, then choose that file here.");
+    } finally {
+      if (toiletRef.current) toiletRef.current.value = "";
+    }
+  }
 
   const taken = () => new Set(classes.flatMap((c) => c.students.map((s) => s.code)));
-  const parseNames = (text: string) => text.split("\n").map((n) => n.trim()).filter(Boolean).slice(0, 60);
+  const parseNames = (text: string) => text.split("\n").map((n) => n.trim()).filter(Boolean).slice(0, 200);
 
   function create() {
     const codes = taken();
@@ -749,9 +821,20 @@ function ClassesView({ classes, setClasses, ownQuestions, setOwnQuestions, onPri
       )}
 
       <section className="card">
+        <h2>Use your Toilet Pass Tracker QR codes</h2>
+        <p className="hint">
+          In Toilet Pass Tracker, go to Admin → Students, choose a class (or all classes) and tap <strong>Export for MarkMyAnswer</strong>.
+          Then choose that file here. Students can then use the QR code they already have, with no new stickers.
+        </p>
+        <button className="secondary" onClick={() => toiletRef.current?.click()}>Import from Toilet Pass Tracker</button>
+        <input ref={toiletRef} type="file" accept=".csv,text/csv" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) importToiletPass(f); }} />
+        {toiletMessage && <p className="hint">{toiletMessage}</p>}
+      </section>
+
+      <section className="card">
         <h2>Keep your class lists safe</h2>
         <p className="hint">
-          Names are saved only in this browser on this device. MarkMyAnswer only ever sees the six-letter codes. Your own questions are saved here too. Save a backup file
+          Names are saved only in this browser on this device. MarkMyAnswer only ever sees the codes. Your own questions are saved here too. Save a backup file
           so you don&apos;t lose them if this browser is cleared, or to copy your classes to another device.
         </p>
         <div className="actions">

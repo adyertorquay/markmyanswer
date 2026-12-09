@@ -1,4 +1,5 @@
-import { Redis } from "@upstash/redis";
+import type { Redis } from "@upstash/redis";
+import { getRedis } from "./redis";
 import type { Feedback } from "./marker";
 
 // Teacher mode keeps, per teacher account:
@@ -37,6 +38,7 @@ interface TeacherStore {
   all(teacher: string, code: string): Promise<Record<string, StoredAttempt[]>>;
   user(username: string): Promise<TeacherUser | null>;
   createUser(username: string, user: TeacherUser): Promise<boolean>;
+  updateUser(username: string, user: TeacherUser): Promise<void>;
   vault(username: string): Promise<Vault | null>;
   saveVault(username: string, vault: Vault): Promise<void>;
 }
@@ -74,6 +76,10 @@ class UpstashStore implements TeacherStore {
 
   async createUser(username: string, user: TeacherUser) {
     return (await this.redis.set(`mma:teacher:user:${username}`, user, { nx: true })) === "OK";
+  }
+
+  async updateUser(username: string, user: TeacherUser) {
+    await this.redis.set(`mma:teacher:user:${username}`, user);
   }
 
   vault(username: string) {
@@ -114,6 +120,10 @@ class MemoryStore implements TeacherStore {
     return true;
   }
 
+  async updateUser(username: string, user: TeacherUser) {
+    this.users.set(username, user);
+  }
+
   async vault(username: string) {
     return this.vaults.get(username) ?? null;
   }
@@ -130,11 +140,8 @@ const holder = globalThis as unknown as { __mmaTeacherStore?: TeacherStore };
 export function getTeacherStore(): TeacherStore {
   let store = holder.__mmaTeacherStore;
   if (!store) {
-    const env = process.env;
-    const hasUpstash =
-      (env.UPSTASH_REDIS_REST_URL || env.KV_REST_API_URL) &&
-      (env.UPSTASH_REDIS_REST_TOKEN || env.KV_REST_API_TOKEN);
-    store = hasUpstash ? new UpstashStore(Redis.fromEnv()) : new MemoryStore();
+    const redis = getRedis();
+    store = redis ? new UpstashStore(redis) : new MemoryStore();
     holder.__mmaTeacherStore = store;
   }
   return store;

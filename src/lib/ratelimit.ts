@@ -1,5 +1,6 @@
 import { Ratelimit } from "@upstash/ratelimit";
-import { Redis } from "@upstash/redis";
+import type { Redis } from "@upstash/redis";
+import { getRedis } from "./redis";
 
 // Free service, so we cap spend in three ways:
 //   - a short burst limit per visitor (stops scripts hammering the API)
@@ -154,12 +155,8 @@ let limiter: Limiter | null = null;
 
 export function getLimiter(): Limiter {
   if (!limiter) {
-    // The Vercel Marketplace integration may set KV_* names instead; Redis.fromEnv reads both.
-    const env = process.env;
-    const hasUpstash =
-      (env.UPSTASH_REDIS_REST_URL || env.KV_REST_API_URL) &&
-      (env.UPSTASH_REDIS_REST_TOKEN || env.KV_REST_API_TOKEN);
-    limiter = hasUpstash ? new UpstashLimiter(Redis.fromEnv()) : new MemoryLimiter();
+    const redis = getRedis();
+    limiter = redis ? new UpstashLimiter(redis) : new MemoryLimiter();
   }
   return limiter;
 }

@@ -84,3 +84,4 @@
 .sync { display: block; font-size: 0.78rem; }
 .sync-saved { color: var(--good); }
 .sync-error { color: var(--bad); }
+.show-password { display: flex; align-items: center; gap: 8px; font-size: 0.9rem; margin: -6px 0 14px; color: var(--muted); }

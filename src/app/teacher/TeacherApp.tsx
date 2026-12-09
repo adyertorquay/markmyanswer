@@ -4,14 +4,20 @@ import QRCode from "qrcode";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { Feedback } from "@/lib/marker";
+import { LIMITS, QUESTION_TYPES, type QuestionType } from "@/lib/spec";
 import Scanner from "./Scanner";
 
 export interface TeacherQuestion {
   id: string;
-  theme: 1 | 2;
+  theme?: 1 | 2;
   section?: string;
   marks: number;
+  type: QuestionType;
   question: string;
+  // Only on the teacher's own questions (read from a photo), which are kept
+  // on this device and sent in full with each answer to mark.
+  context?: string;
+  custom?: boolean;
 }
 
 interface Student {
@@ -40,6 +46,8 @@ type PrintJob = { kind: "label"; result: MarkResult } | { kind: "sheet"; classLi
 // Class lists (names) live only in this browser's storage, never on the server.
 const CLASSES_KEY = "mma_teacher_classes_v1";
 const SETTINGS_KEY = "mma_teacher_settings_v1";
+const QUESTIONS_KEY = "mma_teacher_questions_v1";
+const NEW_QUESTION = "__new";
 // Matches STUDENT_CODE on the server: no 0/O or 1/I/L.
 const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 const CODE_RE = /^[A-HJ-KM-NP-Z2-9]{6}$/;
@@ -108,8 +116,10 @@ function useStored<T>(key: string, initial: T): [T, (value: T) => void, boolean]
   return [value, save, loaded];
 }
 
-export default function TeacherApp({ questions }: { questions: TeacherQuestion[] }) {
+export default function TeacherApp({ questions: practice }: { questions: TeacherQuestion[] }) {
   const [classes, setClasses, loaded] = useStored<ClassList[]>(CLASSES_KEY, []);
+  const [ownQuestions, setOwnQuestions] = useStored<TeacherQuestion[]>(QUESTIONS_KEY, []);
+  const questions = useMemo(() => [...ownQuestions, ...practice], [ownQuestions, practice]);
   const [settings, setSettings] = useStored<{ classId?: string; questionId?: string }>(SETTINGS_KEY, {});
   const [view, setView] = useState<View>("mark");
   const [printJob, setPrintJob] = useState<PrintJob>(null);
@@ -184,10 +194,18 @@ export default function TeacherApp({ questions }: { questions: TeacherQuestion[]
             nameFor={nameFor}
             onPrint={(result) => print({ kind: "label", result })}
             goToClasses={() => setView("classes")}
+            addQuestion={(q) => {
+              setOwnQuestions([q, ...ownQuestions]);
+              setSettings({ ...settings, questionId: q.id });
+            }}
+            deleteQuestion={(id) => {
+              setOwnQuestions(ownQuestions.filter((q) => q.id !== id));
+              setSettings({ ...settings, questionId: undefined });
+            }}
           />
         )}
         {loaded && view === "classes" && (
-          <ClassesView classes={classes} setClasses={setClasses} onPrintSheet={(c, svgs) => print({ kind: "sheet", classList: c, svgs })} />
+          <ClassesView classes={classes} setClasses={setClasses} ownQuestions={ownQuestions} setOwnQuestions={setOwnQuestions} onPrintSheet={(c, svgs) => print({ kind: "sheet", classList: c, svgs })} />
         )}
         {loaded && view === "overview" && (
           <OverviewView
@@ -212,9 +230,11 @@ export default function TeacherApp({ questions }: { questions: TeacherQuestion[]
 function QuestionSelect({ questions, value, onChange }: { questions: TeacherQuestion[]; value?: string; onChange: (id: string) => void }) {
   const groups = useMemo(() => {
     const out: { label: string; questions: TeacherQuestion[] }[] = [];
+    const own = questions.filter((q) => q.custom);
+    if (own.length) out.push({ label: "Your questions", questions: own });
     for (const theme of [1, 2] as const) {
       const themeLabel = theme === 1 ? "Theme 1: Investigating small business" : "Theme 2: Building a business";
-      const inTheme = questions.filter((q) => q.theme === theme);
+      const inTheme = questions.filter((q) => !q.custom && q.theme === theme);
       const general = inTheme.filter((q) => !q.section);
       if (general.length) out.push({ label: themeLabel, questions: general });
       for (const section of [...new Set(inTheme.map((q) => q.section).filter((s): s is string => !!s))]) {
@@ -228,6 +248,7 @@ function QuestionSelect({ questions, value, onChange }: { questions: TeacherQues
     <label className="field">
       <span>Question</span>
       <select value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value={NEW_QUESTION}>➕ Add a question from a photo…</option>
         {groups.map((g) => (
           <optgroup key={g.label} label={g.label}>
             {g.questions.map((q) => (
@@ -237,6 +258,117 @@ function QuestionSelect({ questions, value, onChange }: { questions: TeacherQues
         ))}
       </select>
     </label>
+  );
+}
+
+function AddQuestion({ onSave, onCancel }: { onSave: (q: TeacherQuestion) => void; onCancel: () => void }) {
+  const [photos, setPhotos] = useState<{ mediaType: "image/jpeg"; data: string }[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [question, setQuestion] = useState("");
+  const [context, setContext] = useState("");
+  const [type, setType] = useState<QuestionType>("justify");
+  const [marks, setMarks] = useState(9);
+  const [read, setRead] = useState(false);
+  const photoRef = useRef<HTMLInputElement>(null);
+  const typeInfo = QUESTION_TYPES.find((t) => t.type === type)!;
+
+  async function addPhoto(file: File) {
+    const photo = await shrinkPhoto(file).catch(() => null);
+    if (photoRef.current) photoRef.current.value = "";
+    if (photo) setPhotos((p) => [...p, photo].slice(0, 3));
+    else setError("That photo couldn't be opened. Please take it again.");
+  }
+
+  async function readPhotos() {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/teacher/read-question", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ photos }),
+      });
+      if (res.status === 401) return window.location.reload();
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error ?? "Something went wrong. Please try again.");
+        return;
+      }
+      const q = data.question as { question: string; context: string; type: QuestionType; marks: number | null };
+      const info = QUESTION_TYPES.find((t) => t.type === q.type) ?? typeInfo;
+      setQuestion(q.question);
+      setContext(q.context);
+      setType(info.type);
+      setMarks(q.marks && info.marks.includes(q.marks) ? q.marks : info.marks[0]);
+      setRead(true);
+    } catch {
+      setError("Couldn't reach MarkMyAnswer. Check your connection and try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function save() {
+    onSave({
+      id: `c-${crypto.randomUUID()}`,
+      custom: true,
+      question: question.trim(),
+      context: context.trim() || undefined,
+      type,
+      marks,
+    });
+  }
+
+  return (
+    <div className="add-question">
+      <h2>Add a question from a photo</h2>
+      <p className="hint">
+        Photograph the question, and the case study if there is one (up to 3 photos). You only need to do this once: the
+        question is saved on this phone for the whole class.
+      </p>
+      <input ref={photoRef} type="file" accept="image/*" capture="environment" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) addPhoto(f); }} />
+      <div className="actions">
+        <button className="secondary" disabled={busy || photos.length >= 3} onClick={() => photoRef.current?.click()}>
+          📷 {photos.length ? "Add another photo" : "Photograph the question"}
+        </button>
+        {photos.length > 0 && <span className="hint">{photos.length} {photos.length === 1 ? "photo" : "photos"} <button className="link" onClick={() => setPhotos([])}>Clear</button></span>}
+      </div>
+      {photos.length > 0 && (
+        <button className="primary read" disabled={busy} onClick={readPhotos}>{busy ? "Reading the question…" : "Read the question"}</button>
+      )}
+      {error && <p className="error" role="alert">{error}</p>}
+
+      {(read || photos.length === 0) && (
+        <>
+          {read && <p className="hint">Check the question below and fix anything that was misread.</p>}
+          <label className="field">
+            <span>Question {!read && <em>(or type it in)</em>}</span>
+            <textarea rows={3} maxLength={LIMITS.question} value={question} onChange={(e) => setQuestion(e.target.value)} />
+          </label>
+          <label className="field">
+            <span>Case study <em>(leave empty if there isn&apos;t one)</em></span>
+            <textarea rows={5} maxLength={LIMITS.context} value={context} onChange={(e) => setContext(e.target.value)} />
+          </label>
+          <div className="row">
+            <label className="field">
+              <span>Question type</span>
+              <select value={type} onChange={(e) => { const t = QUESTION_TYPES.find((x) => x.type === e.target.value)!; setType(t.type); setMarks(t.marks[0]); }}>
+                {QUESTION_TYPES.map((t) => <option key={t.type} value={t.type}>{t.label}</option>)}
+              </select>
+            </label>
+            <label className="field narrow">
+              <span>Marks</span>
+              <select value={marks} onChange={(e) => setMarks(Number(e.target.value))}>
+                {typeInfo.marks.map((m) => <option key={m} value={m}>{m}</option>)}
+              </select>
+            </label>
+          </div>
+          <button className="primary" disabled={question.trim().length < 5} onClick={save}>Save question</button>
+        </>
+      )}
+      <button className="secondary next" onClick={onCancel}>Cancel</button>
+    </div>
   );
 }
 
@@ -250,6 +382,8 @@ function MarkView(props: {
   nameFor: (code: string) => string | undefined;
   onPrint: (result: MarkResult) => void;
   goToClasses: () => void;
+  addQuestion: (q: TeacherQuestion) => void;
+  deleteQuestion: (id: string) => void;
 }) {
   const { questions, questionId, classList, classes, nameFor } = props;
   const [student, setStudent] = useState<{ code: string; name?: string } | null>(null);
@@ -259,6 +393,7 @@ function MarkView(props: {
   const [result, setResult] = useState<MarkResult | null>(null);
   const [remaining, setRemaining] = useState<number | null>(null);
   const [fixText, setFixText] = useState("");
+  const [adding, setAdding] = useState(false);
   const photoRef = useRef<HTMLInputElement>(null);
 
   const question = questions.find((q) => q.id === questionId);
@@ -292,7 +427,13 @@ function MarkView(props: {
       const res = await fetch("/api/teacher/mark", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code: student.code, questionId: question.id, ...payload }),
+        body: JSON.stringify({
+          code: student.code,
+          ...(question.custom
+            ? { custom: { id: question.id, question: question.question, context: question.context, type: question.type, marks: question.marks } }
+            : { questionId: question.id }),
+          ...payload,
+        }),
       });
       const data = await res.json();
       if (res.status === 401) {
@@ -330,10 +471,45 @@ function MarkView(props: {
     setScanning(true);
   }
 
+  if (adding) {
+    return (
+      <section className="card">
+        <AddQuestion
+          onCancel={() => setAdding(false)}
+          onSave={(q) => {
+            props.addQuestion(q);
+            setAdding(false);
+            setResult(null);
+          }}
+        />
+      </section>
+    );
+  }
+
   return (
     <>
       <section className="card">
-        <QuestionSelect questions={questions} value={questionId} onChange={(id) => { props.setQuestionId(id); setResult(null); }} />
+        <QuestionSelect
+          questions={questions}
+          value={questionId}
+          onChange={(id) => {
+            if (id === NEW_QUESTION) setAdding(true);
+            else props.setQuestionId(id);
+            setResult(null);
+          }}
+        />
+        {question?.custom && (
+          <details className="case-study own-question">
+            <summary>Your question{question.context ? " and case study" : ""}</summary>
+            <p>{question.question}</p>
+            {question.context?.split("\n\n").map((p, i) => <p key={i}>{p}</p>)}
+            <p>
+              <button className="link danger" onClick={() => confirm("Delete this question from this phone? Marks already given stay saved.") && props.deleteQuestion(question.id)}>
+                Delete this question
+              </button>
+            </p>
+          </details>
+        )}
 
         {!student && (
           <>
@@ -449,7 +625,7 @@ function Label({ result, question }: { result: MarkResult; question?: TeacherQue
   );
 }
 
-function ClassesView({ classes, setClasses, onPrintSheet }: { classes: ClassList[]; setClasses: (c: ClassList[]) => void; onPrintSheet: (c: ClassList, svgs: Record<string, string>) => void }) {
+function ClassesView({ classes, setClasses, ownQuestions, setOwnQuestions, onPrintSheet }: { classes: ClassList[]; setClasses: (c: ClassList[]) => void; ownQuestions: TeacherQuestion[]; setOwnQuestions: (q: TeacherQuestion[]) => void; onPrintSheet: (c: ClassList, svgs: Record<string, string>) => void }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const [newName, setNewName] = useState("");
   const [newStudents, setNewStudents] = useState("");
@@ -474,7 +650,7 @@ function ClassesView({ classes, setClasses, onPrintSheet }: { classes: ClassList
   }
 
   function backup() {
-    const blob = new Blob([JSON.stringify({ version: 1, classes }, null, 2)], { type: "application/json" });
+    const blob = new Blob([JSON.stringify({ version: 1, classes, questions: ownQuestions }, null, 2)], { type: "application/json" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
     a.download = "markmyanswer-classes.json";
@@ -490,7 +666,12 @@ function ClassesView({ classes, setClasses, onPrintSheet }: { classes: ClassList
       );
       const merged = [...classes.filter((c) => !incoming.some((i) => i.id === c.id)), ...incoming];
       setClasses(merged);
-      setMessage(`Restored ${incoming.length} ${incoming.length === 1 ? "class" : "classes"}.`);
+      const types = new Set(QUESTION_TYPES.map((t) => t.type as string));
+      const incomingQs: TeacherQuestion[] = (Array.isArray(data.questions) ? data.questions : []).filter(
+        (q: TeacherQuestion) => q && /^c-[a-z0-9-]{8,40}$/.test(q.id) && typeof q.question === "string" && types.has(q.type) && Number.isInteger(q.marks),
+      ).map((q: TeacherQuestion) => ({ ...q, custom: true }));
+      setOwnQuestions([...incomingQs, ...ownQuestions.filter((q) => !incomingQs.some((i) => i.id === q.id))]);
+      setMessage(`Restored ${incoming.length} ${incoming.length === 1 ? "class" : "classes"} and ${incomingQs.length} ${incomingQs.length === 1 ? "question" : "questions"}.`);
     } catch {
       setMessage("That file couldn't be read. Choose the markmyanswer-classes.json file you saved.");
     } finally {
@@ -570,8 +751,8 @@ function ClassesView({ classes, setClasses, onPrintSheet }: { classes: ClassList
       <section className="card">
         <h2>Keep your class lists safe</h2>
         <p className="hint">
-          Names are saved only in this browser on this device. MarkMyAnswer only ever sees the six-letter codes. Save a backup file
-          so you don&apos;t lose the names if this browser is cleared, or to copy your classes to another device.
+          Names are saved only in this browser on this device. MarkMyAnswer only ever sees the six-letter codes. Your own questions are saved here too. Save a backup file
+          so you don&apos;t lose them if this browser is cleared, or to copy your classes to another device.
         </p>
         <div className="actions">
           <button className="secondary" disabled={!classes.length} onClick={backup}>Save backup file</button>

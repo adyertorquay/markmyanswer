@@ -1,8 +1,9 @@
 import * as z from "zod/v4";
 import { getLimiter, identifyVisitor } from "@/lib/ratelimit";
-import { passwordMatches, signInTeacher, signOutTeacher, teacherModeEnabled } from "@/lib/teacher";
+import { normaliseUsername, signInTeacher, signOutTeacher, teacherModeEnabled, verifyPassword } from "@/lib/teacher";
+import { getTeacherStore } from "@/lib/teacherStore";
 
-const BodySchema = z.object({ password: z.string().max(200) });
+const BodySchema = z.object({ username: z.string().max(64), password: z.string().max(200) });
 
 export async function POST(request: Request) {
   if (!teacherModeEnabled()) {
@@ -12,18 +13,20 @@ export async function POST(request: Request) {
   try {
     body = BodySchema.parse(await request.json());
   } catch {
-    return Response.json({ error: "Please type the teacher password." }, { status: 400 });
+    return Response.json({ error: "Please type your username and password." }, { status: 400 });
   }
 
   const { network } = identifyVisitor(request.headers, undefined).visitor;
   if (!(await getLimiter().checkTeacherLogin(network))) {
     return Response.json({ error: "Too many tries. Please wait an hour and try again." }, { status: 429 });
   }
-  if (!passwordMatches(body.password)) {
-    return Response.json({ error: "That password isn't right." }, { status: 401 });
+  const username = normaliseUsername(body.username);
+  const user = await getTeacherStore().user(username);
+  if (!user || !(await verifyPassword(body.password, user.salt, user.hash))) {
+    return Response.json({ error: "That username or password isn't right." }, { status: 401 });
   }
-  await signInTeacher();
-  return Response.json({ ok: true });
+  await signInTeacher(username);
+  return Response.json({ username, encSalt: user.encSalt });
 }
 
 export async function DELETE() {

@@ -2,7 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import * as z from "zod/v4";
 import { getLimiter } from "@/lib/ratelimit";
 import { readQuestion } from "@/lib/readQuestion";
-import { isTeacher } from "@/lib/teacher";
+import { currentTeacher } from "@/lib/teacher";
 import { PHOTO_TYPES } from "@/lib/transcribe";
 
 export const maxDuration = 60;
@@ -21,7 +21,8 @@ function error(status: number, message: string) {
 }
 
 export async function POST(request: Request) {
-  if (!(await isTeacher())) return error(401, "Please sign in again.");
+  const teacher = await currentTeacher();
+  if (!teacher) return error(401, "Please sign in again.");
   let body: z.infer<typeof BodySchema>;
   try {
     body = BodySchema.parse(await request.json());
@@ -29,7 +30,7 @@ export async function POST(request: Request) {
     return error(400, "Those photos couldn't be read. Please try again with up to three photos.");
   }
 
-  const limit = await getLimiter().checkTeacher();
+  const limit = await getLimiter().checkTeacher(teacher);
   if (!limit.ok) {
     return error(429, limit.reason === "burst" ? "Wait a moment, then try again." : "Teacher mode has used today's marks. Please try again tomorrow.");
   }

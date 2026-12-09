@@ -6,6 +6,7 @@ import { flushSync } from "react-dom";
 import type { Feedback } from "@/lib/marker";
 import { LIMITS, QUESTION_TYPES, type QuestionType } from "@/lib/spec";
 import Scanner from "./Scanner";
+import { decrypt, encrypt, forgetKey, storedKey } from "./vaultCrypto";
 
 export interface TeacherQuestion {
   id: string;
@@ -43,7 +44,8 @@ interface MarkResult {
 type View = "mark" | "classes" | "overview";
 type PrintJob = { kind: "label"; result: MarkResult } | { kind: "sheet"; classList: ClassList; svgs: Record<string, string> } | null;
 
-// Class lists (names) live only in this browser's storage, never on the server.
+// Before teacher accounts, class lists and own questions were kept only in
+// this browser. They are moved into the account on first sign-in.
 const CLASSES_KEY = "mma_teacher_classes_v1";
 const SETTINGS_KEY = "mma_teacher_settings_v1";
 const QUESTIONS_KEY = "mma_teacher_questions_v1";
@@ -147,9 +149,105 @@ function useStored<T>(key: string, initial: T): [T, (value: T) => void, boolean]
   return [value, save, loaded];
 }
 
-export default function TeacherApp({ questions: practice }: { questions: TeacherQuestion[] }) {
-  const [classes, setClasses, loaded] = useStored<ClassList[]>(CLASSES_KEY, []);
-  const [ownQuestions, setOwnQuestions] = useStored<TeacherQuestion[]>(QUESTIONS_KEY, []);
+interface VaultData {
+  classes: ClassList[];
+  questions: TeacherQuestion[];
+}
+
+type SyncStatus = "loading" | "saved" | "saving" | "error" | "locked";
+
+function mergeById<T extends { id: string }>(a: T[], b: T[]): T[] {
+  return [...a, ...b.filter((x) => !a.some((y) => y.id === x.id))];
+}
+
+// The teacher's class lists and own questions, kept in their account so they
+// appear on every device they sign in on. Encrypted before it leaves the
+// browser (see vaultCrypto.ts).
+function useVault(username: string) {
+  const [data, setData] = useState<VaultData>({ classes: [], questions: [] });
+  const [status, setStatus] = useState<SyncStatus>("loading");
+  const latest = useRef(data);
+  const pending = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const key = useRef<string | null>(null);
+
+  const push = useRef(async () => {
+    if (!key.current) return;
+    try {
+      const body = await encrypt(key.current, latest.current);
+      const res = await fetch("/api/teacher/vault", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      if (res.status === 401) return setStatus("locked");
+      setStatus(res.ok ? "saved" : "error");
+    } catch {
+      setStatus("error");
+    }
+  });
+
+  const pull = useRef(async (migrate: boolean) => {
+    key.current = storedKey(username);
+    if (!key.current) return setStatus("locked");
+    try {
+      const res = await fetch("/api/teacher/vault", { cache: "no-store" });
+      if (res.status === 401) return setStatus("locked");
+      if (!res.ok) throw new Error("load failed");
+      const { vault } = await res.json();
+      let next: VaultData = vault ? await decrypt<VaultData>(key.current, vault) : { classes: [], questions: [] };
+      if (migrate) {
+        const read = <T,>(k: string): T[] => {
+          try {
+            return JSON.parse(localStorage.getItem(k) ?? "[]");
+          } catch {
+            return [];
+          }
+        };
+        const oldClasses = read<ClassList>(CLASSES_KEY);
+        const oldQuestions = read<TeacherQuestion>(QUESTIONS_KEY);
+        if (oldClasses.length || oldQuestions.length) {
+          next = { classes: mergeById(next.classes, oldClasses), questions: mergeById(next.questions, oldQuestions) };
+          latest.current = next;
+          await push.current();
+          localStorage.removeItem(CLASSES_KEY);
+          localStorage.removeItem(QUESTIONS_KEY);
+        }
+      }
+      latest.current = next;
+      setData(next);
+      setStatus("saved");
+    } catch {
+      // Can't be decrypted with this device's key (e.g. a different password).
+      setStatus(key.current ? "error" : "locked");
+    }
+  });
+
+  useEffect(() => {
+    pull.current(true);
+    // Pick up changes made on another device when coming back to this tab.
+    const onShow = () => {
+      if (document.visibilityState === "visible" && !pending.current) pull.current(false);
+    };
+    document.addEventListener("visibilitychange", onShow);
+    return () => document.removeEventListener("visibilitychange", onShow);
+  }, []);
+
+  const update = (patch: Partial<VaultData>) => {
+    latest.current = { ...latest.current, ...patch };
+    setData(latest.current);
+    setStatus("saving");
+    if (pending.current) clearTimeout(pending.current);
+    pending.current = setTimeout(() => {
+      pending.current = null;
+      push.current();
+    }, 600);
+  };
+
+  return { data, status, update };
+}
+
+export default function TeacherApp({ questions: practice, username }: { questions: TeacherQuestion[]; username: string }) {
+  const vault = useVault(username);
+  const { classes, questions: ownQuestions } = vault.data;
+  const setClasses = (c: ClassList[]) => vault.update({ classes: c });
+  const setOwnQuestions = (q: TeacherQuestion[]) => vault.update({ questions: q });
+  const loaded = vault.status !== "loading" && vault.status !== "locked";
   const questions = useMemo(() => [...ownQuestions, ...practice], [ownQuestions, practice]);
   const [settings, setSettings] = useStored<{ classId?: string; questionId?: string }>(SETTINGS_KEY, {});
   const [view, setView] = useState<View>("mark");
@@ -194,6 +292,7 @@ export default function TeacherApp({ questions: practice }: { questions: Teacher
   }
 
   async function signOut() {
+    forgetKey();
     await fetch("/api/teacher/login", { method: "DELETE" }).catch(() => {});
     window.location.reload();
   }
@@ -203,8 +302,25 @@ export default function TeacherApp({ questions: practice }: { questions: Teacher
       <main className="page teacher">
         <header className="teacher-head">
           <h1 className="teacher-title">Teacher mode</h1>
-          <button className="link" onClick={signOut}>Sign out</button>
+          <span className="teacher-user">
+            <span className={`sync sync-${vault.status}`}>
+              {{ loading: "Loading…", saved: "Saved", saving: "Saving…", error: "Not saved", locked: "" }[vault.status]}
+            </span>
+            {username} · <button className="link" onClick={signOut}>Sign out</button>
+          </span>
         </header>
+
+        {vault.status === "locked" && (
+          <section className="card">
+            <p>Please sign in again on this device to unlock your classes.</p>
+            <button className="primary" onClick={signOut}>Sign in again</button>
+          </section>
+        )}
+        {vault.status === "error" && (
+          <p className="error" role="alert">
+            Your classes couldn&apos;t be loaded or saved. Check your connection. If you&apos;ve changed devices, sign out and in again.
+          </p>
+        )}
 
         <div className="tabs" role="tablist">
           {(["mark", "classes", "overview"] as const).map((v) => (
@@ -834,8 +950,9 @@ function ClassesView({ classes, setClasses, ownQuestions, setOwnQuestions, onPri
       <section className="card">
         <h2>Keep your class lists safe</h2>
         <p className="hint">
-          Names are saved only in this browser on this device. MarkMyAnswer only ever sees the codes. Your own questions are saved here too. Save a backup file
-          so you don&apos;t lose them if this browser is cleared, or to copy your classes to another device.
+          Your classes and questions are saved to your account, so they appear on every device you sign in on. Student names are
+          locked with your password before they leave this device, so MarkMyAnswer only ever sees the codes. If you forget your
+          password the names can&apos;t be recovered, so it&apos;s worth saving a backup file too.
         </p>
         <div className="actions">
           <button className="secondary" disabled={!classes.length} onClick={backup}>Save backup file</button>

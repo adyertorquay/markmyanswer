@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { connection } from "next/server";
 import { PRACTICE_QUESTIONS } from "@/lib/questions";
-import { isTeacher, teacherModeEnabled } from "@/lib/teacher";
+import { currentTeacher, teacherModeEnabled } from "@/lib/teacher";
 import TeacherApp, { type TeacherQuestion } from "./TeacherApp";
 import TeacherLogin from "./TeacherLogin";
 import "./teacher.css";
@@ -28,13 +28,14 @@ async function TeacherGate() {
       <main className="page">
         <section className="card">
           <h1 className="teacher-title">Teacher mode</h1>
-          <p>Teacher mode isn&apos;t switched on yet. Add a <strong>TEACHER_PASSWORD</strong> (at least 8 characters) in the Vercel project settings, then redeploy.</p>
+          <p>Teacher mode isn&apos;t switched on yet. Add a <strong>TEACHER_PASSWORD</strong> (at least 8 characters) in the Vercel project settings, then redeploy. Teachers use it as the sign-up code to create their own accounts.</p>
         </section>
       </main>
     );
   }
 
-  if (!(await isTeacher())) return <TeacherLogin />;
+  const teacher = await currentTeacher();
+  if (!teacher) return <TeacherLogin />;
 
   // Only what the teacher page needs: no case studies or mark schemes.
   const questions: TeacherQuestion[] = PRACTICE_QUESTIONS.map((q) => ({
@@ -45,5 +46,5 @@ async function TeacherGate() {
     type: q.type,
     question: q.question,
   }));
-  return <TeacherApp questions={questions} />;
+  return <TeacherApp questions={questions} username={teacher} />;
 }

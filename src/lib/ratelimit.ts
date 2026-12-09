@@ -12,7 +12,7 @@ export const PER_VISITOR_PER_MINUTE = Number(process.env.LIMIT_PER_VISITOR_PER_M
 export const PER_NETWORK_PER_DAY = Number(process.env.LIMIT_PER_NETWORK_PER_DAY || 400);
 export const PHOTOS_PER_VISITOR_PER_DAY = Number(process.env.LIMIT_PHOTOS_PER_VISITOR_PER_DAY || 10);
 export const GLOBAL_PER_DAY = Number(process.env.LIMIT_GLOBAL_PER_DAY || 1500);
-// Teacher mode (signed in with TEACHER_PASSWORD): one mark there includes
+// Teacher mode (per teacher account): one mark there includes
 // reading the photo. It skips the per-network cap, because the teacher is on
 // the same school network as the students, but still counts globally.
 export const TEACHER_PER_DAY = Number(process.env.LIMIT_TEACHER_PER_DAY || 300);
@@ -29,7 +29,7 @@ interface Limiter {
   // Reading a photo of handwriting has its own daily allowance, so it doesn't
   // use up marks, but still counts towards the network and global caps.
   checkPhoto(visitor: Visitor): Promise<LimitResult>;
-  checkTeacher(): Promise<LimitResult>;
+  checkTeacher(teacher: string): Promise<LimitResult>;
   checkTeacherLogin(network: string): Promise<boolean>;
 }
 
@@ -67,11 +67,11 @@ class UpstashLimiter implements Limiter {
     return this.run(visitor, this.photos, "photos");
   }
 
-  async checkTeacher(): Promise<LimitResult> {
+  async checkTeacher(teacher: string): Promise<LimitResult> {
     const secs = (reset: number) => Math.max(1, Math.ceil((reset - Date.now()) / 1000));
-    const burst = await this.teacherBurst.limit("teacher");
+    const burst = await this.teacherBurst.limit(teacher);
     if (!burst.success) return { ok: false, reason: "burst", retryAfterSeconds: secs(burst.reset) };
-    const daily = await this.teacherDaily.limit("teacher");
+    const daily = await this.teacherDaily.limit(teacher);
     if (!daily.success) return { ok: false, reason: "daily", retryAfterSeconds: secs(daily.reset) };
     const global = await this.global.limit("all");
     if (!global.success) return { ok: false, reason: "global", retryAfterSeconds: secs(global.reset) };
@@ -121,11 +121,11 @@ class MemoryLimiter implements Limiter {
     return this.run(visitor, "p", PHOTOS_PER_VISITOR_PER_DAY, "photos");
   }
 
-  async checkTeacher(): Promise<LimitResult> {
+  async checkTeacher(teacher: string): Promise<LimitResult> {
     const day = 24 * 60 * 60 * 1000;
-    const burst = this.count("tb", 60_000, TEACHER_PER_MINUTE);
+    const burst = this.count(`tb:${teacher}`, 60_000, TEACHER_PER_MINUTE);
     if (!burst.ok) return { ok: false, reason: "burst", retryAfterSeconds: burst.retryAfterSeconds };
-    const daily = this.count("td", day, TEACHER_PER_DAY);
+    const daily = this.count(`td:${teacher}`, day, TEACHER_PER_DAY);
     if (!daily.ok) return { ok: false, reason: "daily", retryAfterSeconds: daily.retryAfterSeconds };
     const global = this.count("g", day, GLOBAL_PER_DAY);
     if (!global.ok) return { ok: false, reason: "global", retryAfterSeconds: global.retryAfterSeconds };

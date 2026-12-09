@@ -1,12 +1,13 @@
 import * as z from "zod/v4";
-import { isTeacher, STUDENT_CODE } from "@/lib/teacher";
+import { currentTeacher, STUDENT_CODE } from "@/lib/teacher";
 import { getTeacherStore } from "@/lib/teacherStore";
 
 const BodySchema = z.object({ codes: z.array(z.string().regex(STUDENT_CODE)).max(200) });
 
 // Marks only (no answers) for every student code in one class.
 export async function POST(request: Request) {
-  if (!(await isTeacher())) return Response.json({ error: "Please sign in again." }, { status: 401 });
+  const teacher = await currentTeacher();
+  if (!teacher) return Response.json({ error: "Please sign in again." }, { status: 401 });
   let body: z.infer<typeof BodySchema>;
   try {
     body = BodySchema.parse(await request.json());
@@ -17,7 +18,7 @@ export async function POST(request: Request) {
   const store = getTeacherStore();
   const students = await Promise.all(
     body.codes.map(async (code) => {
-      const all = await store.all(code);
+      const all = await store.all(teacher, code);
       const questions = Object.fromEntries(
         Object.entries(all).map(([questionId, attempts]) => [
           questionId,

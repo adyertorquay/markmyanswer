@@ -1,6 +1,16 @@
-import { Ratelimit } from "@upstash/ratelimit";
-import type { Redis } from "@upstash/redis";
-import { getRedis } from "./redis";
+import { getKV, type KV } from "./redis";
+
+// A simple fixed-window counter in the shared database.
+class Window {
+  constructor(private kv: KV, private prefix: string, private max: number, private seconds: number) {}
+
+  async limit(id: string): Promise<{ success: boolean; remaining: number; reset: number }> {
+    const ms = this.seconds * 1000;
+    const window = Math.floor(Date.now() / ms);
+    const count = await this.kv.incr(`${this.prefix}:${id}:${window}`, this.seconds + 60);
+    return { success: count <= this.max, remaining: Math.max(0, this.max - count), reset: (window + 1) * ms };
+  }
+}
 
 // Free service, so we cap spend in three ways:
 //   - a short burst limit per visitor (stops scripts hammering the API)
@@ -40,24 +50,24 @@ export interface Visitor {
 }
 
 class UpstashLimiter implements Limiter {
-  private burst: Ratelimit;
-  private daily: Ratelimit;
-  private photos: Ratelimit;
-  private network: Ratelimit;
-  private global: Ratelimit;
-  private teacherBurst: Ratelimit;
-  private teacherDaily: Ratelimit;
-  private teacherLogin: Ratelimit;
+  private burst: Window;
+  private daily: Window;
+  private photos: Window;
+  private network: Window;
+  private global: Window;
+  private teacherBurst: Window;
+  private teacherDaily: Window;
+  private teacherLogin: Window;
 
-  constructor(redis: Redis) {
-    this.teacherBurst = new Ratelimit({ redis, prefix: "mma:teacher-burst", limiter: Ratelimit.slidingWindow(TEACHER_PER_MINUTE, "1 m") });
-    this.teacherDaily = new Ratelimit({ redis, prefix: "mma:teacher-daily", limiter: Ratelimit.fixedWindow(TEACHER_PER_DAY, "1 d") });
-    this.teacherLogin = new Ratelimit({ redis, prefix: "mma:teacher-login", limiter: Ratelimit.slidingWindow(TEACHER_LOGINS_PER_HOUR, "1 h") });
-    this.burst = new Ratelimit({ redis, prefix: "mma:burst", limiter: Ratelimit.slidingWindow(PER_VISITOR_PER_MINUTE, "1 m") });
-    this.daily = new Ratelimit({ redis, prefix: "mma:daily", limiter: Ratelimit.fixedWindow(PER_VISITOR_PER_DAY, "1 d") });
-    this.photos = new Ratelimit({ redis, prefix: "mma:photos", limiter: Ratelimit.fixedWindow(PHOTOS_PER_VISITOR_PER_DAY, "1 d") });
-    this.network = new Ratelimit({ redis, prefix: "mma:network", limiter: Ratelimit.fixedWindow(PER_NETWORK_PER_DAY, "1 d") });
-    this.global = new Ratelimit({ redis, prefix: "mma:global", limiter: Ratelimit.fixedWindow(GLOBAL_PER_DAY, "1 d") });
+  constructor(redis: KV) {
+    this.teacherBurst = new Window(redis, "mma:teacher-burst", TEACHER_PER_MINUTE, 60);
+    this.teacherDaily = new Window(redis, "mma:teacher-daily", TEACHER_PER_DAY, 24 * 60 * 60);
+    this.teacherLogin = new Window(redis, "mma:teacher-login", TEACHER_LOGINS_PER_HOUR, 60 * 60);
+    this.burst = new Window(redis, "mma:burst", PER_VISITOR_PER_MINUTE, 60);
+    this.daily = new Window(redis, "mma:daily", PER_VISITOR_PER_DAY, 24 * 60 * 60);
+    this.photos = new Window(redis, "mma:photos", PHOTOS_PER_VISITOR_PER_DAY, 24 * 60 * 60);
+    this.network = new Window(redis, "mma:network", PER_NETWORK_PER_DAY, 24 * 60 * 60);
+    this.global = new Window(redis, "mma:global", GLOBAL_PER_DAY, 24 * 60 * 60);
   }
 
   check(visitor: Visitor) {
@@ -83,7 +93,7 @@ class UpstashLimiter implements Limiter {
     return (await this.teacherLogin.limit(network)).success;
   }
 
-  private async run(visitor: Visitor, allowance: Ratelimit, reason: "daily" | "photos"): Promise<LimitResult> {
+  private async run(visitor: Visitor, allowance: Window, reason: "daily" | "photos"): Promise<LimitResult> {
     const secs = (reset: number) => Math.max(1, Math.ceil((reset - Date.now()) / 1000));
     const burst = await this.burst.limit(visitor.id);
     if (!burst.success) return { ok: false, reason: "burst", retryAfterSeconds: secs(burst.reset) };
@@ -155,7 +165,7 @@ let limiter: Limiter | null = null;
 
 export function getLimiter(): Limiter {
   if (!limiter) {
-    const redis = getRedis();
+    const redis = getKV();
     limiter = redis ? new UpstashLimiter(redis) : new MemoryLimiter();
   }
   return limiter;

@@ -1,0 +1,691 @@
+"use client";
+
+import QRCode from "qrcode";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import type { Feedback } from "@/lib/marker";
+import Scanner from "./Scanner";
+
+export interface TeacherQuestion {
+  id: string;
+  theme: 1 | 2;
+  section?: string;
+  marks: number;
+  question: string;
+}
+
+interface Student {
+  code: string;
+  name: string;
+}
+
+interface ClassList {
+  id: string;
+  name: string;
+  students: Student[];
+}
+
+interface MarkResult {
+  code: string;
+  name?: string;
+  questionId: string;
+  answer: string;
+  feedback: Feedback;
+  marks: number[];
+}
+
+type View = "mark" | "classes" | "overview";
+type PrintJob = { kind: "label"; result: MarkResult } | { kind: "sheet"; classList: ClassList; svgs: Record<string, string> } | null;
+
+// Class lists (names) live only in this browser's storage, never on the server.
+const CLASSES_KEY = "mma_teacher_classes_v1";
+const SETTINGS_KEY = "mma_teacher_settings_v1";
+// Matches STUDENT_CODE on the server: no 0/O or 1/I/L.
+const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+const CODE_RE = /^[A-HJ-KM-NP-Z2-9]{6}$/;
+const QR_PREFIX = "MMA:";
+
+function newCode(taken: Set<string>): string {
+  for (;;) {
+    const bytes = crypto.getRandomValues(new Uint8Array(6));
+    const code = Array.from(bytes, (b) => CODE_ALPHABET[b % CODE_ALPHABET.length]).join("");
+    if (!taken.has(code)) {
+      taken.add(code);
+      return code;
+    }
+  }
+}
+
+function parseScan(text: string): string | null {
+  const code = text.trim().toUpperCase().replace(/^MMA[:-]?/, "");
+  return CODE_RE.test(code) ? code : null;
+}
+
+function shortQuestion(q: TeacherQuestion, length = 90) {
+  const line = q.question.split("\n")[0];
+  return line.length > length ? `${line.slice(0, length - 1)}…` : line;
+}
+
+// Same as the student page: phone photos are shrunk before upload.
+async function shrinkPhoto(file: File): Promise<{ mediaType: "image/jpeg"; data: string }> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(img.naturalWidth * scale);
+    canvas.height = Math.round(img.naturalHeight * scale);
+    canvas.getContext("2d")!.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return { mediaType: "image/jpeg", data: canvas.toDataURL("image/jpeg", 0.85).split(",")[1] };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function useStored<T>(key: string, initial: T): [T, (value: T) => void, boolean] {
+  const [value, setValue] = useState<T>(initial);
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(key);
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- reading browser storage after hydration
+      if (raw) setValue(JSON.parse(raw));
+    } catch {
+      // Ignore unreadable storage.
+    }
+    setLoaded(true);
+  }, [key]);
+  const save = (next: T) => {
+    setValue(next);
+    try {
+      localStorage.setItem(key, JSON.stringify(next));
+    } catch {
+      // Storage full or blocked: keep it for this visit only.
+    }
+  };
+  return [value, save, loaded];
+}
+
+export default function TeacherApp({ questions }: { questions: TeacherQuestion[] }) {
+  const [classes, setClasses, loaded] = useStored<ClassList[]>(CLASSES_KEY, []);
+  const [settings, setSettings] = useStored<{ classId?: string; questionId?: string }>(SETTINGS_KEY, {});
+  const [view, setView] = useState<View>("mark");
+  const [printJob, setPrintJob] = useState<PrintJob>(null);
+  const printRef = useRef<HTMLDivElement>(null);
+
+  const questionId = settings.questionId && questions.some((q) => q.id === settings.questionId) ? settings.questionId : questions[0]?.id;
+  const classList = classes.find((c) => c.id === settings.classId) ?? classes[0];
+
+  const nameFor = (code: string) => {
+    for (const c of classes) {
+      const s = c.students.find((st) => st.code === code);
+      if (s) return s.name;
+    }
+    return undefined;
+  };
+
+  // Render the print copy synchronously, size the page to it, then print,
+  // all inside the tap so phone browsers allow the print dialog.
+  function print(job: NonNullable<PrintJob>) {
+    flushSync(() => setPrintJob(job));
+    document.querySelectorAll("style[data-print-page]").forEach((el) => el.remove());
+    const style = document.createElement("style");
+    style.dataset.printPage = "";
+    if (job.kind === "label") {
+      const mm = (printRef.current?.scrollHeight ?? 400) * (25.4 / 96);
+      style.textContent = `@page { size: 62mm ${Math.ceil(mm + 6)}mm; margin: 3mm 2mm; }`;
+    } else {
+      style.textContent = "@page { size: A4 portrait; margin: 10mm; }";
+    }
+    document.head.appendChild(style);
+    document.documentElement.classList.add("printing");
+    const done = () => {
+      style.remove();
+      document.documentElement.classList.remove("printing");
+      window.removeEventListener("afterprint", done);
+    };
+    window.addEventListener("afterprint", done);
+    window.print();
+    // Some phone browsers return before printing and never fire afterprint.
+    setTimeout(done, 60_000);
+  }
+
+  async function signOut() {
+    await fetch("/api/teacher/login", { method: "DELETE" }).catch(() => {});
+    window.location.reload();
+  }
+
+  return (
+    <>
+      <main className="page teacher">
+        <header className="teacher-head">
+          <h1 className="teacher-title">Teacher mode</h1>
+          <button className="link" onClick={signOut}>Sign out</button>
+        </header>
+
+        <div className="tabs" role="tablist">
+          {(["mark", "classes", "overview"] as const).map((v) => (
+            <button key={v} role="tab" aria-selected={view === v} className={view === v ? "tab active" : "tab"} onClick={() => setView(v)}>
+              {v === "mark" ? "Mark" : v === "classes" ? "Classes & QR codes" : "Class overview"}
+            </button>
+          ))}
+        </div>
+
+        {loaded && view === "mark" && (
+          <MarkView
+            questions={questions}
+            questionId={questionId}
+            setQuestionId={(id) => setSettings({ ...settings, questionId: id })}
+            classList={classList}
+            classes={classes}
+            setClassId={(id) => setSettings({ ...settings, classId: id })}
+            nameFor={nameFor}
+            onPrint={(result) => print({ kind: "label", result })}
+            goToClasses={() => setView("classes")}
+          />
+        )}
+        {loaded && view === "classes" && (
+          <ClassesView classes={classes} setClasses={setClasses} onPrintSheet={(c, svgs) => print({ kind: "sheet", classList: c, svgs })} />
+        )}
+        {loaded && view === "overview" && (
+          <OverviewView
+            questions={questions}
+            classes={classes}
+            classList={classList}
+            setClassId={(id) => setSettings({ ...settings, classId: id })}
+          />
+        )}
+      </main>
+
+      <div className="print-root" ref={printRef} aria-hidden="true">
+        {printJob?.kind === "label" && (
+          <Label result={printJob.result} question={questions.find((q) => q.id === printJob.result.questionId)} />
+        )}
+        {printJob?.kind === "sheet" && <QrSheet classList={printJob.classList} svgs={printJob.svgs} />}
+      </div>
+    </>
+  );
+}
+
+function QuestionSelect({ questions, value, onChange }: { questions: TeacherQuestion[]; value?: string; onChange: (id: string) => void }) {
+  const groups = useMemo(() => {
+    const out: { label: string; questions: TeacherQuestion[] }[] = [];
+    for (const theme of [1, 2] as const) {
+      const themeLabel = theme === 1 ? "Theme 1: Investigating small business" : "Theme 2: Building a business";
+      const inTheme = questions.filter((q) => q.theme === theme);
+      const general = inTheme.filter((q) => !q.section);
+      if (general.length) out.push({ label: themeLabel, questions: general });
+      for (const section of [...new Set(inTheme.map((q) => q.section).filter((s): s is string => !!s))]) {
+        out.push({ label: `Theme ${theme}: ${section}`, questions: inTheme.filter((q) => q.section === section) });
+      }
+    }
+    return out;
+  }, [questions]);
+
+  return (
+    <label className="field">
+      <span>Question</span>
+      <select value={value} onChange={(e) => onChange(e.target.value)}>
+        {groups.map((g) => (
+          <optgroup key={g.label} label={g.label}>
+            {g.questions.map((q) => (
+              <option key={q.id} value={q.id}>({q.marks}) {shortQuestion(q, 80)}</option>
+            ))}
+          </optgroup>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function MarkView(props: {
+  questions: TeacherQuestion[];
+  questionId?: string;
+  setQuestionId: (id: string) => void;
+  classList?: ClassList;
+  classes: ClassList[];
+  setClassId: (id: string) => void;
+  nameFor: (code: string) => string | undefined;
+  onPrint: (result: MarkResult) => void;
+  goToClasses: () => void;
+}) {
+  const { questions, questionId, classList, classes, nameFor } = props;
+  const [student, setStudent] = useState<{ code: string; name?: string } | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<MarkResult | null>(null);
+  const [remaining, setRemaining] = useState<number | null>(null);
+  const [fixText, setFixText] = useState("");
+  const photoRef = useRef<HTMLInputElement>(null);
+
+  const question = questions.find((q) => q.id === questionId);
+
+  function choose(code: string) {
+    setStudent({ code, name: nameFor(code) });
+    setScanning(false);
+    setResult(null);
+    setError(null);
+    // Follow the student into their class, if it's a different one.
+    const owner = classes.find((c) => c.students.some((s) => s.code === code));
+    if (owner && owner.id !== classList?.id) props.setClassId(owner.id);
+  }
+
+  function onScan(text: string) {
+    const code = parseScan(text);
+    if (code) {
+      navigator.vibrate?.(80);
+      choose(code);
+    } else {
+      setScanning(false);
+      setError("That QR code isn't a MarkMyAnswer student code.");
+    }
+  }
+
+  async function send(payload: Record<string, unknown>, label: string) {
+    if (!student || !question) return;
+    setBusy(label);
+    setError(null);
+    try {
+      const res = await fetch("/api/teacher/mark", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: student.code, questionId: question.id, ...payload }),
+      });
+      const data = await res.json();
+      if (res.status === 401) {
+        window.location.reload();
+        return;
+      }
+      if (!res.ok) {
+        setError(data.error ?? "Something went wrong. Please try again.");
+        return;
+      }
+      setResult({ code: student.code, name: student.name, questionId: question.id, answer: data.answer, feedback: data.feedback, marks: data.marks });
+      setFixText(data.answer);
+      setRemaining(data.remainingToday ?? null);
+    } catch {
+      setError("Couldn't reach MarkMyAnswer. Check your connection and try again.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function markPhoto(file: File) {
+    const photo = await shrinkPhoto(file).catch(() => null);
+    if (photoRef.current) photoRef.current.value = "";
+    if (!photo) {
+      setError("That photo couldn't be opened. Please take it again.");
+      return;
+    }
+    await send({ photo }, "Reading the handwriting and marking… (about 20 seconds)");
+  }
+
+  function nextStudent() {
+    setStudent(null);
+    setResult(null);
+    setError(null);
+    setScanning(true);
+  }
+
+  return (
+    <>
+      <section className="card">
+        <QuestionSelect questions={questions} value={questionId} onChange={(id) => { props.setQuestionId(id); setResult(null); }} />
+
+        {!student && (
+          <>
+            {scanning ? (
+              <>
+                <Scanner onScan={onScan} />
+                <button className="secondary" onClick={() => setScanning(false)}>Stop scanning</button>
+              </>
+            ) : (
+              <button className="primary" onClick={() => { setError(null); setScanning(true); }}>Scan student QR code</button>
+            )}
+            {classList ? (
+              <label className="field pick-student">
+                <span>Or choose a student{classes.length > 1 ? "" : ` from ${classList.name}`}</span>
+                {classes.length > 1 && (
+                  <select value={classList.id} onChange={(e) => props.setClassId(e.target.value)}>
+                    {classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  </select>
+                )}
+                <select value="" onChange={(e) => e.target.value && choose(e.target.value)}>
+                  <option value="">Choose a student…</option>
+                  {classList.students.map((s) => <option key={s.code} value={s.code}>{s.name}</option>)}
+                </select>
+              </label>
+            ) : (
+              <p className="hint">
+                No classes on this phone yet. <button className="link" onClick={props.goToClasses}>Add a class</button> to make QR codes.
+              </p>
+            )}
+          </>
+        )}
+
+        {student && (
+          <div className="student-bar">
+            <div>
+              <strong>{student.name ?? "Student"}</strong> <span className="code">{student.code}</span>
+              {!student.name && <p className="hint">This code isn&apos;t in a class on this phone, so the label will show the code only.</p>}
+            </div>
+            <button className="link" onClick={nextStudent} disabled={!!busy}>Change</button>
+          </div>
+        )}
+
+        {student && !result && (
+          <>
+            <input ref={photoRef} type="file" accept="image/*" capture="environment" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) markPhoto(f); }} />
+            <button className="primary" disabled={!!busy || !question} onClick={() => photoRef.current?.click()}>
+              {busy ?? "📷 Photograph their answer"}
+            </button>
+            {!busy && <p className="hint center">Make sure the photo doesn&apos;t include the student&apos;s name.</p>}
+          </>
+        )}
+
+        {error && <p className="error" role="alert">{error}</p>}
+      </section>
+
+      {result && question && (
+        <section className="card">
+          <h2 className="label-heading">Label preview</h2>
+          <div className="label-preview">
+            <Label result={result} question={question} />
+          </div>
+          <button className="primary" onClick={() => props.onPrint(result)}>🖨️ Print label</button>
+          <button className="secondary next" onClick={nextStudent}>Next student</button>
+          {remaining !== null && <p className="hint center">{remaining} teacher marks left today</p>}
+
+          <div className="teacher-feedback">
+            <p>{result.feedback.summary}</p>
+            {result.feedback.since_last_attempt && <p className="since">{result.feedback.since_last_attempt}</p>}
+            {!result.feedback.is_genuine_attempt && (
+              <p className="warning">This doesn&apos;t look like a genuine answer to the question, so it hasn&apos;t been given credit.</p>
+            )}
+          </div>
+
+          <details className="case-study">
+            <summary>What the marker read (fix any misread words)</summary>
+            <textarea rows={8} value={fixText} onChange={(e) => setFixText(e.target.value)} />
+            <button className="secondary" disabled={!!busy || !fixText.trim() || fixText === result.answer} onClick={() => send({ answer: fixText, correction: true }, "Re-marking…")}>
+              {busy ?? "Fix and re-mark"}
+            </button>
+          </details>
+        </section>
+      )}
+    </>
+  );
+}
+
+function Label({ result, question }: { result: MarkResult; question?: TeacherQuestion }) {
+  const f = result.feedback;
+  const previous = result.marks.length > 1 ? result.marks.at(-2) : undefined;
+  const date = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  return (
+    <div className="label">
+      <div className="label-top">
+        <strong>{result.name ?? result.code}</strong>
+        <span>{date}</span>
+      </div>
+      {question && <p className="label-q">({question.marks}) {shortQuestion(question)}</p>}
+      <p className="label-mark">
+        {previous !== undefined ? `${previous}/${f.max_mark} → ${f.mark}/${f.max_mark}` : `${f.mark}/${f.max_mark}`}
+        {f.level ? <span> Level {f.level}</span> : null}
+      </p>
+      {f.what_earned_marks[0] && (
+        <p className="label-good"><strong>WWW:</strong> {f.what_earned_marks[0]}</p>
+      )}
+      {f.how_to_improve.length > 0 && (
+        <>
+          <p className="label-sub"><strong>Next steps:</strong></p>
+          <ol>{f.how_to_improve.slice(0, 2).map((s, i) => <li key={i}>{s}</li>)}</ol>
+        </>
+      )}
+      <p className="label-foot">MarkMyAnswer · {result.code}</p>
+    </div>
+  );
+}
+
+function ClassesView({ classes, setClasses, onPrintSheet }: { classes: ClassList[]; setClasses: (c: ClassList[]) => void; onPrintSheet: (c: ClassList, svgs: Record<string, string>) => void }) {
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [newName, setNewName] = useState("");
+  const [newStudents, setNewStudents] = useState("");
+  const [addNames, setAddNames] = useState("");
+  const [message, setMessage] = useState<string | null>(null);
+  const restoreRef = useRef<HTMLInputElement>(null);
+
+  const taken = () => new Set(classes.flatMap((c) => c.students.map((s) => s.code)));
+  const parseNames = (text: string) => text.split("\n").map((n) => n.trim()).filter(Boolean).slice(0, 60);
+
+  function create() {
+    const codes = taken();
+    const c: ClassList = { id: crypto.randomUUID(), name: newName.trim(), students: parseNames(newStudents).map((name) => ({ name, code: newCode(codes) })) };
+    setClasses([...classes, c]);
+    setNewName("");
+    setNewStudents("");
+    setOpenId(c.id);
+  }
+
+  function update(c: ClassList) {
+    setClasses(classes.map((x) => (x.id === c.id ? c : x)));
+  }
+
+  function backup() {
+    const blob = new Blob([JSON.stringify({ version: 1, classes }, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "markmyanswer-classes.json";
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
+
+  async function restore(file: File) {
+    try {
+      const data = JSON.parse(await file.text());
+      const incoming: ClassList[] = (data.classes ?? []).filter(
+        (c: ClassList) => c && typeof c.name === "string" && Array.isArray(c.students) && c.students.every((s) => CODE_RE.test(s.code) && typeof s.name === "string"),
+      );
+      const merged = [...classes.filter((c) => !incoming.some((i) => i.id === c.id)), ...incoming];
+      setClasses(merged);
+      setMessage(`Restored ${incoming.length} ${incoming.length === 1 ? "class" : "classes"}.`);
+    } catch {
+      setMessage("That file couldn't be read. Choose the markmyanswer-classes.json file you saved.");
+    } finally {
+      if (restoreRef.current) restoreRef.current.value = "";
+    }
+  }
+
+  const open = classes.find((c) => c.id === openId);
+  const svgs = useQrCodes(open);
+  const qrReady = !!open && open.students.every((s) => svgs[s.code]);
+
+  return (
+    <>
+      {open ? (
+        <section className="card">
+          <button className="link" onClick={() => setOpenId(null)}>← All classes</button>
+          <h2>{open.name}</h2>
+          <button className="primary" disabled={!open.students.length || !qrReady} onClick={() => onPrintSheet(open, svgs)}>🖨️ Print QR code sheet (A4)</button>
+          <p className="hint">Print on A4 paper or sticker sheets, cut out, and have students stick their code inside the front of their book.</p>
+          <ul className="student-list">
+            {open.students.map((s) => (
+              <li key={s.code}>
+                <span>{s.name}</span>
+                <span className="code">{s.code}</span>
+                <button className="link danger" onClick={() => confirm(`Remove ${s.name}? Their QR code will stop showing their name on this phone.`) && update({ ...open, students: open.students.filter((x) => x.code !== s.code) })}>Remove</button>
+              </li>
+            ))}
+          </ul>
+          <label className="field">
+            <span>Add students <em>(one name per line)</em></span>
+            <textarea rows={3} value={addNames} onChange={(e) => setAddNames(e.target.value)} />
+          </label>
+          <button className="secondary" disabled={!addNames.trim()} onClick={() => {
+            const codes = taken();
+            update({ ...open, students: [...open.students, ...parseNames(addNames).map((name) => ({ name, code: newCode(codes) }))] });
+            setAddNames("");
+          }}>Add students</button>
+          <p>
+            <button className="link danger" onClick={() => {
+              if (confirm(`Delete ${open.name} from this phone? Their marks stay saved, but you won't see names for them.`)) {
+                setClasses(classes.filter((c) => c.id !== open.id));
+                setOpenId(null);
+              }
+            }}>Delete this class</button>
+          </p>
+        </section>
+      ) : (
+        <>
+          {classes.length > 0 && (
+            <section className="card">
+              <h2>Your classes</h2>
+              <ul className="class-list">
+                {classes.map((c) => (
+                  <li key={c.id}>
+                    <button className="link" onClick={() => setOpenId(c.id)}>{c.name}</button>
+                    <span className="hint">{c.students.length} students</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          <section className="card">
+            <h2>New class</h2>
+            <label className="field">
+              <span>Class name</span>
+              <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="e.g. 10B Business" />
+            </label>
+            <label className="field">
+              <span>Students <em>(one name per line; first names are enough)</em></span>
+              <textarea rows={8} value={newStudents} onChange={(e) => setNewStudents(e.target.value)} />
+            </label>
+            <button className="primary" disabled={!newName.trim() || !newStudents.trim()} onClick={create}>Create class and QR codes</button>
+          </section>
+        </>
+      )}
+
+      <section className="card">
+        <h2>Keep your class lists safe</h2>
+        <p className="hint">
+          Names are saved only in this browser on this device. MarkMyAnswer only ever sees the six-letter codes. Save a backup file
+          so you don&apos;t lose the names if this browser is cleared, or to copy your classes to another device.
+        </p>
+        <div className="actions">
+          <button className="secondary" disabled={!classes.length} onClick={backup}>Save backup file</button>
+          <button className="secondary" onClick={() => restoreRef.current?.click()}>Restore from backup</button>
+          <input ref={restoreRef} type="file" accept="application/json,.json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) restore(f); }} />
+        </div>
+        {message && <p className="hint">{message}</p>}
+      </section>
+    </>
+  );
+}
+
+// Inline SVG, so the sheet prints straight away without waiting for images.
+function useQrCodes(classList?: ClassList): Record<string, string> {
+  const [svgs, setSvgs] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (!classList) return;
+    let live = true;
+    Promise.all(
+      classList.students.map(async (s) => [s.code, await QRCode.toString(QR_PREFIX + s.code, { type: "svg", margin: 1, errorCorrectionLevel: "M" })] as const),
+    ).then((pairs) => live && setSvgs(Object.fromEntries(pairs)));
+    return () => {
+      live = false;
+    };
+  }, [classList]);
+  return svgs;
+}
+
+function QrSheet({ classList, svgs }: { classList: ClassList; svgs: Record<string, string> }) {
+  return (
+    <div className="qr-sheet">
+      {classList.students.map((s) => (
+        <div key={s.code} className="qr-cell">
+          <div className="qr" dangerouslySetInnerHTML={{ __html: svgs[s.code] ?? "" }} />
+          <strong>{s.name}</strong>
+          <span>{classList.name} · {s.code}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+interface OverviewData {
+  students: Record<string, Record<string, { marks: number[]; max: number; last?: string }>>;
+}
+
+function OverviewView({ questions, classes, classList, setClassId }: { questions: TeacherQuestion[]; classes: ClassList[]; classList?: ClassList; setClassId: (id: string) => void }) {
+  const [data, setData] = useState<OverviewData | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!classList?.students.length) return;
+    let live = true;
+    fetch("/api/teacher/overview", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ codes: classList.students.map((s) => s.code) }),
+    })
+      .then(async (res) => {
+        const json = await res.json();
+        if (!live) return;
+        if (res.ok) {
+          setData(json);
+          setError(null);
+        } else setError(json.error ?? "The overview couldn't be loaded.");
+      })
+      .catch(() => live && setError("Couldn't reach MarkMyAnswer. Check your connection and try again."));
+    return () => {
+      live = false;
+    };
+  }, [classList]);
+
+  if (!classList) return <section className="card"><p>Add a class first, then marks will appear here.</p></section>;
+
+  const attempted = questions.filter((q) => classList.students.some((s) => data?.students[s.code]?.[q.id]));
+
+  return (
+    <section className="card">
+      {classes.length > 1 && (
+        <label className="field">
+          <span>Class</span>
+          <select value={classList.id} onChange={(e) => { setData(null); setClassId(e.target.value); }}>
+            {classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+        </label>
+      )}
+      {error && <p className="error">{error}</p>}
+      {!data && !error && <p className="hint">Loading…</p>}
+      {data && attempted.length === 0 && <p>No marks yet for {classList.name}.</p>}
+      {attempted.map((q) => {
+        const rows = classList.students.map((s) => ({ s, r: data!.students[s.code]?.[q.id] }));
+        const missing = rows.filter((x) => !x.r).map((x) => x.s.name);
+        return (
+          <div key={q.id} className="overview-q">
+            <h3>({q.marks}) {shortQuestion(q)}</h3>
+            <table className="overview">
+              <thead><tr><th>Student</th><th>Drafts</th><th>Change</th></tr></thead>
+              <tbody>
+                {rows.filter((x) => x.r).map(({ s, r }) => {
+                  const change = r!.marks.at(-1)! - r!.marks[0];
+                  return (
+                    <tr key={s.code}>
+                      <td>{s.name}</td>
+                      <td>{r!.marks.join(" → ")} <span className="hint">/ {r!.max}</span></td>
+                      <td className={change > 0 ? "up" : change < 0 ? "down" : ""}>{r!.marks.length > 1 ? (change > 0 ? `+${change}` : change) : "–"}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            {missing.length > 0 && <p className="hint">Not marked yet: {missing.join(", ")}</p>}
+          </div>
+        );
+      })}
+    </section>
+  );
+}

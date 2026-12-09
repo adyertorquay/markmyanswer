@@ -12,6 +12,13 @@ export const PER_VISITOR_PER_MINUTE = Number(process.env.LIMIT_PER_VISITOR_PER_M
 export const PER_NETWORK_PER_DAY = Number(process.env.LIMIT_PER_NETWORK_PER_DAY || 400);
 export const PHOTOS_PER_VISITOR_PER_DAY = Number(process.env.LIMIT_PHOTOS_PER_VISITOR_PER_DAY || 10);
 export const GLOBAL_PER_DAY = Number(process.env.LIMIT_GLOBAL_PER_DAY || 1500);
+// Teacher mode (signed in with TEACHER_PASSWORD): one mark there includes
+// reading the photo. It skips the per-network cap, because the teacher is on
+// the same school network as the students, but still counts globally.
+export const TEACHER_PER_DAY = Number(process.env.LIMIT_TEACHER_PER_DAY || 300);
+export const TEACHER_PER_MINUTE = Number(process.env.LIMIT_TEACHER_PER_MINUTE || 20);
+// Wrong teacher passwords allowed per network per hour.
+const TEACHER_LOGINS_PER_HOUR = 10;
 
 export type LimitResult =
   | { ok: true; remainingToday: number }
@@ -22,6 +29,8 @@ interface Limiter {
   // Reading a photo of handwriting has its own daily allowance, so it doesn't
   // use up marks, but still counts towards the network and global caps.
   checkPhoto(visitor: Visitor): Promise<LimitResult>;
+  checkTeacher(): Promise<LimitResult>;
+  checkTeacherLogin(network: string): Promise<boolean>;
 }
 
 export interface Visitor {
@@ -35,8 +44,14 @@ class UpstashLimiter implements Limiter {
   private photos: Ratelimit;
   private network: Ratelimit;
   private global: Ratelimit;
+  private teacherBurst: Ratelimit;
+  private teacherDaily: Ratelimit;
+  private teacherLogin: Ratelimit;
 
   constructor(redis: Redis) {
+    this.teacherBurst = new Ratelimit({ redis, prefix: "mma:teacher-burst", limiter: Ratelimit.slidingWindow(TEACHER_PER_MINUTE, "1 m") });
+    this.teacherDaily = new Ratelimit({ redis, prefix: "mma:teacher-daily", limiter: Ratelimit.fixedWindow(TEACHER_PER_DAY, "1 d") });
+    this.teacherLogin = new Ratelimit({ redis, prefix: "mma:teacher-login", limiter: Ratelimit.slidingWindow(TEACHER_LOGINS_PER_HOUR, "1 h") });
     this.burst = new Ratelimit({ redis, prefix: "mma:burst", limiter: Ratelimit.slidingWindow(PER_VISITOR_PER_MINUTE, "1 m") });
     this.daily = new Ratelimit({ redis, prefix: "mma:daily", limiter: Ratelimit.fixedWindow(PER_VISITOR_PER_DAY, "1 d") });
     this.photos = new Ratelimit({ redis, prefix: "mma:photos", limiter: Ratelimit.fixedWindow(PHOTOS_PER_VISITOR_PER_DAY, "1 d") });
@@ -50,6 +65,21 @@ class UpstashLimiter implements Limiter {
 
   checkPhoto(visitor: Visitor) {
     return this.run(visitor, this.photos, "photos");
+  }
+
+  async checkTeacher(): Promise<LimitResult> {
+    const secs = (reset: number) => Math.max(1, Math.ceil((reset - Date.now()) / 1000));
+    const burst = await this.teacherBurst.limit("teacher");
+    if (!burst.success) return { ok: false, reason: "burst", retryAfterSeconds: secs(burst.reset) };
+    const daily = await this.teacherDaily.limit("teacher");
+    if (!daily.success) return { ok: false, reason: "daily", retryAfterSeconds: secs(daily.reset) };
+    const global = await this.global.limit("all");
+    if (!global.success) return { ok: false, reason: "global", retryAfterSeconds: secs(global.reset) };
+    return { ok: true, remainingToday: daily.remaining };
+  }
+
+  async checkTeacherLogin(network: string) {
+    return (await this.teacherLogin.limit(network)).success;
   }
 
   private async run(visitor: Visitor, allowance: Ratelimit, reason: "daily" | "photos"): Promise<LimitResult> {
@@ -89,6 +119,21 @@ class MemoryLimiter implements Limiter {
 
   async checkPhoto(visitor: Visitor) {
     return this.run(visitor, "p", PHOTOS_PER_VISITOR_PER_DAY, "photos");
+  }
+
+  async checkTeacher(): Promise<LimitResult> {
+    const day = 24 * 60 * 60 * 1000;
+    const burst = this.count("tb", 60_000, TEACHER_PER_MINUTE);
+    if (!burst.ok) return { ok: false, reason: "burst", retryAfterSeconds: burst.retryAfterSeconds };
+    const daily = this.count("td", day, TEACHER_PER_DAY);
+    if (!daily.ok) return { ok: false, reason: "daily", retryAfterSeconds: daily.retryAfterSeconds };
+    const global = this.count("g", day, GLOBAL_PER_DAY);
+    if (!global.ok) return { ok: false, reason: "global", retryAfterSeconds: global.retryAfterSeconds };
+    return { ok: true, remainingToday: daily.remaining };
+  }
+
+  async checkTeacherLogin(network: string) {
+    return this.count(`tl:${network}`, 60 * 60 * 1000, TEACHER_LOGINS_PER_HOUR).ok;
   }
 
   private run(visitor: Visitor, prefix: string, max: number, reason: "daily" | "photos"): LimitResult {

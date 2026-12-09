@@ -16,7 +16,7 @@ const SESSION_DAYS = 30;
 // (no 0/O, 1/I/L), or a Toilet Pass Tracker code like TP-X7K9M2P4, so
 // students can use the QR code they already have. Both are random and hold
 // no personal information.
-export const STUDENT_CODE = /^(?:[A-HJ-KM-NP-Z2-9]{6}|TP-[A-Z2-9]{8})$/;
+export const STUDENT_CODE = /^(?:[A-HJ-KM-NP-Z2-9]{6}|TP-[A-Z0-9]{4,16})$/;
 export const USERNAME = /^[a-z0-9._-]{2,32}$/;
 export const MIN_PASSWORD = 8;
 

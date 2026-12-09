@@ -52,7 +52,7 @@ const QUESTIONS_KEY = "mma_teacher_questions_v1";
 const NEW_QUESTION = "__new";
 // Matches STUDENT_CODE on the server: no 0/O or 1/I/L.
 const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
-const CODE_RE = /^(?:[A-HJ-KM-NP-Z2-9]{6}|TP-[A-Z2-9]{8})$/;
+const CODE_RE = /^(?:[A-HJ-KM-NP-Z2-9]{6}|TP-[A-Z0-9]{4,16})$/;
 const QR_PREFIX = "MMA:";
 
 function newCode(taken: Set<string>): string {
@@ -562,7 +562,8 @@ function MarkView(props: {
       choose(code);
     } else {
       setScanning(false);
-      setError("That QR code isn't a MarkMyAnswer student code.");
+      const shown = text.trim().slice(0, 40);
+      setError(`That QR code isn't a student code (it says "${shown}"). Try another, or choose the student from the list.`);
     }
   }
 

@@ -54,16 +54,18 @@ export function getFeedbackCache(): FeedbackCache {
 // Whitespace differences (an extra space or blank line) don't change the mark.
 const normalise = (text?: string) => (text ?? "").replace(/\s+/g, " ").trim();
 
+// The key depends only on the question and this answer, not on any earlier
+// attempt, so the same answer always gets the same mark. It is also how we find
+// the feedback we gave a student's previous attempt.
 export function feedbackKey(req: MarkRequest): string {
   const parts = [
+    "v2",
     MODEL,
     req.type.type,
     req.marks,
     normalise(req.question),
     normalise(req.context),
     normalise(req.answer),
-    normalise(req.previousAnswer),
-    req.previousMark ?? "",
     req.markScheme ?? "",
   ];
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex");

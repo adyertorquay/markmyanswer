@@ -101,6 +101,8 @@ textarea.answer { min-height: 200px; }
 .score-ring span { color: var(--muted); margin-left: 4px; font-weight: 600; }
 .level { font-weight: 700; color: var(--accent); }
 .progress { font-weight: 600; color: var(--good); }
+.since { font-weight: 600; }
+.warning ul { margin: 6px 0 0; padding-left: 20px; }
 
 .aos { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin-top: 18px; }
 .ao { border-radius: 10px; padding: 10px 12px; border: 1px solid var(--border); }

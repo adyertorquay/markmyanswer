@@ -101,7 +101,6 @@ export default function Marker({ questions }: { questions: PracticeQuestion[] })
           ...current,
           answer,
           previousAnswer: latest?.answer,
-          previousMark: latest?.feedback.mark,
         }),
       });
       const data = await res.json();
@@ -342,8 +341,16 @@ function Result({ attempts }: { attempts: Attempt[] }) {
             </p>
           )}
           <p>{f.summary}</p>
+          {f.since_last_attempt && <p className="since">{f.since_last_attempt}</p>}
         </div>
       </div>
+
+      {f.previous_attempt_check && f.previous_attempt_check.what_got_worse.length > 0 && (
+        <div className="warning">
+          <strong>Since your last draft, you lost credit for:</strong>
+          <ul>{f.previous_attempt_check.what_got_worse.map((s, i) => <li key={i}>{s}</li>)}</ul>
+        </div>
+      )}
 
       {!f.is_genuine_attempt && (
         <p className="warning">This doesn&apos;t look like a genuine answer to the question, so it hasn&apos;t been given credit.</p>

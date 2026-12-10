@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import * as z from "zod/v4";
-import { feedbackKey, getFeedbackCache } from "@/lib/feedbackCache";
-import { markAnswer, MarkingRefusedError, type MarkRequest } from "@/lib/marker";
+import { feedbackKey, getFeedbackCache, normalise } from "@/lib/feedbackCache";
+import { markAnswer, MarkingRefusedError, protectRedraft, type MarkRequest } from "@/lib/marker";
 import { getPracticeQuestion } from "@/lib/questions";
 import { getLimiter } from "@/lib/ratelimit";
 import { getQuestionType, LIMITS } from "@/lib/spec";
@@ -95,11 +95,17 @@ export async function POST(request: Request) {
     // Same answer, same mark, as on the student page.
     const cache = getFeedbackCache();
     const cacheKey = feedbackKey(markRequest);
+    if (previous && normalise(previous.answer) !== normalise(answer)) {
+      markRequest.previous = { answer: previous.answer, feedback: previous.feedback };
+    }
     let feedback = await cache.get(cacheKey).catch(() => null);
     if (feedback) {
-      feedback = { ...feedback, since_last_attempt: null, previous_attempt_check: null };
+      feedback = protectRedraft(
+        { ...feedback, since_last_attempt: null, previous_attempt_check: null },
+        answer,
+        markRequest.previous,
+      );
     } else {
-      if (previous) markRequest.previous = { answer: previous.answer, feedback: previous.feedback };
       feedback = await markAnswer(markRequest);
       await cache.set(cacheKey, feedback).catch((err) => console.error("Caching feedback failed", err));
     }

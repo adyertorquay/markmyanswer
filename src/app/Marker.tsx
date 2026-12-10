@@ -45,6 +45,28 @@ async function shrinkPhoto(file: File): Promise<{ mediaType: "image/jpeg"; data:
   }
 }
 
+// The student's last marked answer to each question is kept on their device,
+// so a redraft is still compared with it after a page reload or another day.
+function lastAnswerKey(q: { type: string; marks: number; question: string; context: string }) {
+  return `mma:last:${q.type}:${q.marks}:${q.question.trim().slice(0, 300)}:${q.context.trim().length}`;
+}
+
+function loadLastAnswer(key: string): string | undefined {
+  try {
+    return localStorage.getItem(key) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function saveLastAnswer(key: string, answer: string) {
+  try {
+    localStorage.setItem(key, answer);
+  } catch {
+    // Private browsing or storage full: the redraft check still works this visit.
+  }
+}
+
 function wordCount(text: string) {
   return text.trim() ? text.trim().split(/\s+/).length : 0;
 }
@@ -100,7 +122,7 @@ export default function Marker({ questions }: { questions: PracticeQuestion[] })
         body: JSON.stringify({
           ...current,
           answer,
-          previousAnswer: latest?.answer,
+          previousAnswer: latest?.answer ?? loadLastAnswer(lastAnswerKey(current)),
         }),
       });
       const data = await res.json();
@@ -109,6 +131,7 @@ export default function Marker({ questions }: { questions: PracticeQuestion[] })
         return;
       }
       setAttempts((a) => [...a, { answer, feedback: data.feedback }]);
+      saveLastAnswer(lastAnswerKey(current), answer);
       setRemaining(data.remainingToday ?? null);
       requestAnimationFrame(() => resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
     } catch {
@@ -348,7 +371,7 @@ function Result({ attempts }: { attempts: Attempt[] }) {
       {f.previous_attempt_check && f.previous_attempt_check.what_got_worse.length > 0 && (
         <div className="warning">
           <strong>Since your last draft, you lost credit for:</strong>
-          <ul>{f.previous_attempt_check.what_got_worse.map((s, i) => <li key={i}>{s}</li>)}</ul>
+          <ul>{f.previous_attempt_check.what_got_worse.map((s, i) => <li key={i}>{typeof s === "string" ? s : s.explanation}</li>)}</ul>
         </div>
       )}
 

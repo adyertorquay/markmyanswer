@@ -49,7 +49,7 @@ export function getFeedbackCache(): FeedbackCache {
 }
 
 // Whitespace differences (an extra space or blank line) don't change the mark.
-const normalise = (text?: string) => (text ?? "").replace(/\s+/g, " ").trim();
+export const normalise = (text?: string) => (text ?? "").replace(/\s+/g, " ").trim();
 
 // The key depends only on the question and this answer, not on any earlier
 // attempt, so the same answer always gets the same mark. It is also how we find

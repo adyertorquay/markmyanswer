@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import * as z from "zod/v4";
-import { feedbackKey, getFeedbackCache } from "@/lib/feedbackCache";
-import { markAnswer, MarkingRefusedError, type MarkRequest } from "@/lib/marker";
+import { feedbackKey, getFeedbackCache, normalise } from "@/lib/feedbackCache";
+import { markAnswer, MarkingRefusedError, protectRedraft, type MarkRequest } from "@/lib/marker";
 import { findMarkScheme } from "@/lib/questions";
 import { getLimiter } from "@/lib/ratelimit";
 import { getQuestionType, LIMITS } from "@/lib/spec";
@@ -48,25 +48,30 @@ export async function POST(request: Request) {
     markScheme: findMarkScheme(body.question, type.type, body.marks),
   };
 
-  // A resubmitted, unchanged answer gets the same feedback, without using a mark.
   const cache = getFeedbackCache();
   const cacheKey = feedbackKey(markRequest);
+
+  // For a redraft, use the feedback we actually gave the previous answer (from
+  // our database), never a mark sent by the browser.
+  if (previousAnswer?.trim() && normalise(previousAnswer) !== normalise(markRequest.answer)) {
+    const previousFeedback = await cache
+      .get(feedbackKey({ ...markRequest, answer: previousAnswer }))
+      .catch((err) => {
+        console.error("Looking up the previous attempt failed", err);
+        return null;
+      });
+    if (previousFeedback) markRequest.previous = { answer: previousAnswer, feedback: previousFeedback };
+  }
+
+  // A resubmitted, unchanged answer gets the same feedback, without using a mark.
   const cached = await cache.get(cacheKey).catch(() => null);
   if (cached) {
     // The comparison was written against whichever attempt came before it then.
+    const feedback = { ...cached, since_last_attempt: null, previous_attempt_check: null };
     return Response.json({
-      feedback: { ...cached, since_last_attempt: null, previous_attempt_check: null },
+      feedback: protectRedraft(feedback, markRequest.answer, markRequest.previous),
       remainingToday: null,
     });
-  }
-
-  // For a redraft, use the feedback we actually gave the previous answer (from
-  // our cache), never a mark sent by the browser.
-  if (previousAnswer?.trim()) {
-    const previousFeedback = await cache
-      .get(feedbackKey({ ...markRequest, answer: previousAnswer }))
-      .catch(() => null);
-    if (previousFeedback) markRequest.previous = { answer: previousAnswer, feedback: previousFeedback };
   }
 
   const limit = await getLimiter().check(visitor);

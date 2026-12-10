@@ -41,6 +41,9 @@ export const FeedbackSchema = z.object({
     level_reasoning: z
       .string()
       .describe("Which level descriptor fits best and why, then whether the answer sits at the bottom, middle or top of that band. For point-marked questions, list which marks are earned."),
+    next_mark_blocker: z
+      .string()
+      .describe("The single most important thing stopping this answer getting one more mark, pointing to the exact sentence or place in the answer. Empty if it already has full marks."),
   }),
   previous_attempt_check: z
     .object({
@@ -81,6 +84,15 @@ export const FeedbackSchema = z.object({
   ao_breakdown: z.array(AoSchema),
   what_earned_marks: z.array(z.string()),
   how_to_improve: z.array(z.string()),
+  answer_markup: z
+    .array(
+      z.object({
+        quote: z.string().describe("One sentence or clause copied exactly from the student's answer."),
+        status: z.enum(["keep", "develop", "fix"]),
+        note: z.string().describe("Up to 15 words for the student: why it is good, or what to do to it. Empty for most keep parts."),
+      }),
+    )
+    .describe("The student's whole answer, split into its sentences in order, each marked keep, develop or fix."),
   model_upgrade: z
     .object({
       original: z.string().describe("A short excerpt quoted exactly from the student's answer."),
@@ -152,8 +164,11 @@ If a previous attempt is supplied, the student has redrafted their answer after 
 ## Feedback rules
 - Speak to the student as "you", in plain UK English for a 14-16 year old.
 - what_earned_marks: specific things in their answer that earned credit (quote short phrases).
-- how_to_improve: two to four concrete, actionable steps, most important first. Each step must be something that would move this answer up a mark or into the next level, using the wording of the next level's descriptor (for example: develop this point into a full chain, use a specific fact from the case study, weigh up a drawback of your chosen option, finish with a judgement that says what it depends on). Tell them to add to or develop what they already have, not to cut credited content. Never suggest adding more separate, undeveloped points when the answer needs more depth.
-- If the student followed every previous suggestion and the answer still has not moved up, say plainly what the next level needs that is still missing.
+- how_to_improve: two to four concrete, actionable steps, most important first. The first step must fix next_mark_blocker, pointing to the exact sentence or place in the answer it applies to. Each step must be something that would earn one more mark or move into the next level, using the wording of the descriptors (for example: develop this point into a full chain, use a specific figure from the case study, take this chain on to its final effect on revenue, costs or profit, weigh up a drawback of your chosen option, finish with a judgement that says what it depends on). Tell them to add to or develop what they already have. Never suggest adding more separate, undeveloped points when the answer needs more depth.
+- Near the top of a band or one mark short of full marks, be precise about what the last mark needs: name the missing figure, the chain that stops short, or the step of the argument that is missing. If a sentence is muddled, inaccurate or off the point, quote it and tell them to fix or replace it, since it weakens the chain.
+- Never repeat a suggestion the student has already followed. If they followed a previous suggestion and the mark did not move, say so plainly, then give a different and more specific step that would.
+
+- answer_markup: go through the student's whole answer in order, one sentence (or clause) at a time, copying each exactly. Mark it "keep" if it already earns credit and needs no change, "develop" if it is on the right lines but is where the next mark is (for example a chain that needs another step or a case study figure), or "fix" if it is muddled, inaccurate or off the point and should be rewritten. Use "keep" generously so the student can see what not to touch, and keep the develop and fix parts consistent with how_to_improve. Mark everything keep when the answer has full marks.
 - model_upgrade: quote one short sentence or phrase from their answer exactly, then rewrite it to show how it could reach a higher mark or level, keeping their idea and adding development or case study evidence. Use null only if the answer already scored full marks or there is nothing to quote.
 - ao_breakdown: include every AO, marking ones this question does not assess as "not_assessed".
 - examiner_tip: one sentence of exam technique specific to this question type.

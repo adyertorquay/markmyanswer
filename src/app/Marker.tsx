@@ -2,6 +2,7 @@
 
 import { useMemo, useRef, useState } from "react";
 import type { Feedback } from "@/lib/marker";
+import MarkedAnswer from "./MarkedAnswer";
 import type { PracticeQuestion } from "@/lib/questions";
 import { LIMITS, QUESTION_TYPES, type QuestionType } from "@/lib/spec";
 
@@ -323,7 +324,7 @@ export default function Marker({ questions }: { questions: PracticeQuestion[] })
 }
 
 function Result({ attempts }: { attempts: Attempt[] }) {
-  const { feedback: f } = attempts.at(-1)!;
+  const { feedback: f, answer } = attempts.at(-1)!;
   const pct = f.max_mark ? f.mark / f.max_mark : 0;
   const [copied, setCopied] = useState(false);
 
@@ -390,6 +391,8 @@ function Result({ attempts }: { attempts: Attempt[] }) {
           </div>
         ))}
       </div>
+
+      <MarkedAnswer answer={answer} markup={f.answer_markup} />
 
       {f.what_earned_marks.length > 0 && (
         <>

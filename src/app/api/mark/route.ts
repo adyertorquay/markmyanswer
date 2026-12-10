@@ -7,7 +7,7 @@ import { getLimiter } from "@/lib/ratelimit";
 import { getQuestionType, LIMITS } from "@/lib/spec";
 import { currentVisitor } from "@/lib/visitor";
 
-export const maxDuration = 120;
+export const maxDuration = 300;
 
 const BodySchema = z.object({
   question: z.string().trim().min(5).max(LIMITS.question),

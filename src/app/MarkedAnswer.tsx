@@ -1,6 +1,4 @@
-import type { Feedback } from "@/lib/marker";
-
-type Markup = NonNullable<Feedback["answer_markup"]>[number];
+import type { AnswerMarkup as Markup } from "@/lib/marker";
 
 const LABELS: Record<Markup["status"], string> = {
   keep: "Keep",

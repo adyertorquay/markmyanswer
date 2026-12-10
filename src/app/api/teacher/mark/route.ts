@@ -10,7 +10,7 @@ import { getTeacherStore, type StoredAttempt } from "@/lib/teacherStore";
 import { NoAnswerFoundError, PHOTO_TYPES, transcribeAnswer } from "@/lib/transcribe";
 
 // Reading the photo and marking it can each take up to ~20 seconds.
-export const maxDuration = 120;
+export const maxDuration = 300;
 
 const BodySchema = z.object({
   code: z.string().regex(STUDENT_CODE),

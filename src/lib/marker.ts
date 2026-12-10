@@ -84,15 +84,15 @@ export const FeedbackSchema = z.object({
   ao_breakdown: z.array(AoSchema),
   what_earned_marks: z.array(z.string()),
   how_to_improve: z.array(z.string()),
-  answer_markup: z
+  markup: z
     .array(
       z.object({
-        quote: z.string().describe("One sentence or clause copied exactly from the student's answer."),
+        sentence: z.number().int().describe("The sentence number from student_answer_sentences."),
         status: z.enum(["keep", "develop", "fix"]),
-        note: z.string().describe("Up to 15 words for the student: why it is good, or what to do to it. Empty for most keep parts."),
+        note: z.string().describe("Up to 15 words for the student on what to do to it. Empty for keep."),
       }),
     )
-    .describe("The student's whole answer, split into its sentences in order, each marked keep, develop or fix."),
+    .describe("One entry per numbered sentence of the student's answer, in order."),
   model_upgrade: z
     .object({
       original: z.string().describe("A short excerpt quoted exactly from the student's answer."),
@@ -103,7 +103,27 @@ export const FeedbackSchema = z.object({
   examiner_tip: z.string(),
 });
 
-export type Feedback = z.infer<typeof FeedbackSchema>;
+type MarkerOutput = z.infer<typeof FeedbackSchema>;
+
+export interface AnswerMarkup {
+  quote: string;
+  status: "keep" | "develop" | "fix";
+  note: string;
+}
+
+// What the site stores and shows: the marker's output, with its sentence
+// numbers turned back into the student's own words.
+export type Feedback = Omit<MarkerOutput, "markup"> & { answer_markup?: AnswerMarkup[] | null };
+
+// Splits an answer into sentences (and lines), so the marker can refer to
+// them by number instead of copying them out, which keeps marking quick.
+export function splitSentences(answer: string): string[] {
+  return answer
+    .split(/\n+/)
+    .flatMap((line) => line.split(/(?<=[.!?])\s+(?=\S)/))
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
 
 export interface MarkRequest {
   question: string;
@@ -168,7 +188,7 @@ If a previous attempt is supplied, the student has redrafted their answer after 
 - Near the top of a band or one mark short of full marks, be precise about what the last mark needs: name the missing figure, the chain that stops short, or the step of the argument that is missing. If a sentence is muddled, inaccurate or off the point, quote it and tell them to fix or replace it, since it weakens the chain.
 - Never repeat a suggestion the student has already followed. If they followed a previous suggestion and the mark did not move, say so plainly, then give a different and more specific step that would.
 
-- answer_markup: go through the student's whole answer in order, one sentence (or clause) at a time, copying each exactly. Mark it "keep" if it already earns credit and needs no change, "develop" if it is on the right lines but is where the next mark is (for example a chain that needs another step or a case study figure), or "fix" if it is muddled, inaccurate or off the point and should be rewritten. Use "keep" generously so the student can see what not to touch, and keep the develop and fix parts consistent with how_to_improve. Mark everything keep when the answer has full marks.
+- markup: give every numbered sentence of the student's answer a status, in order. "keep" if it already earns credit and needs no change, "develop" if it is on the right lines but is where the next mark is (for example a chain that needs another step or a case study figure), or "fix" if it is muddled, inaccurate or off the point and should be rewritten. Use "keep" generously so the student can see what not to touch, and keep the develop and fix parts consistent with how_to_improve. Mark everything keep when the answer has full marks.
 - model_upgrade: quote one short sentence or phrase from their answer exactly, then rewrite it to show how it could reach a higher mark or level, keeping their idea and adding development or case study evidence. Use null only if the answer already scored full marks or there is nothing to quote.
 - ao_breakdown: include every AO, marking ones this question does not assess as "not_assessed".
 - examiner_tip: one sentence of exam technique specific to this question type.
@@ -210,6 +230,15 @@ function buildUserMessage(req: MarkRequest): string {
     );
   }
   parts.push("", "<student_answer>", req.answer.trim() || "(blank)", "</student_answer>");
+  const sentences = splitSentences(req.answer);
+  if (sentences.length > 0) {
+    parts.push(
+      "",
+      "<student_answer_sentences>",
+      ...sentences.map((sentence, i) => `${i + 1}. ${sentence}`),
+      "</student_answer_sentences>",
+    );
+  }
   return parts.join("\n");
 }
 
@@ -222,6 +251,7 @@ function getClient(): Anthropic {
 }
 
 export async function markAnswer(req: MarkRequest): Promise<Feedback> {
+  const started = Date.now();
   const response = await getClient().beta.messages.parse({
     model: MODEL,
     max_tokens: 16000,
@@ -234,11 +264,22 @@ export async function markAnswer(req: MarkRequest): Promise<Feedback> {
   if (response.stop_reason === "refusal") {
     throw new MarkingRefusedError("The marker declined to mark this answer.");
   }
-  const feedback = response.parsed_output;
-  if (!feedback) {
+  const output = response.parsed_output;
+  if (!output) {
     throw new Error(`Marking failed (stop_reason: ${response.stop_reason}).`);
   }
+  console.log(
+    `Marked in ${Date.now() - started}ms: ${response.usage.input_tokens} in, ${response.usage.output_tokens} out`,
+  );
 
+  const sentences = splitSentences(req.answer);
+  const { markup, ...rest } = output;
+  const feedback: Feedback = {
+    ...rest,
+    answer_markup: markup
+      .filter((m) => m.sentence >= 1 && m.sentence <= sentences.length)
+      .map((m) => ({ quote: sentences[m.sentence - 1], status: m.status, note: m.status === "keep" ? "" : m.note })),
+  };
   return applyMarkingRules(feedback, req);
 }
 

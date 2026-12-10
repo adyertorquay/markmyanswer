@@ -126,7 +126,16 @@ export default function Marker({ questions }: { questions: PracticeQuestion[] })
           previousAnswer: latest?.answer ?? loadLastAnswer(lastAnswerKey(current)),
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
+      if (!data) {
+        // Not our JSON: usually the server ran out of time.
+        setError(
+          res.status === 504
+            ? "Marking took too long that time. Please try again."
+            : `The server had a problem (error ${res.status}). Please try again.`,
+        );
+        return;
+      }
       if (!res.ok) {
         setError(data.error ?? "Something went wrong. Please try again.");
         return;

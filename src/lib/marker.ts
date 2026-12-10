@@ -53,8 +53,15 @@ export const FeedbackSchema = z.object({
         )
         .describe("Each 'how to improve' step from the previous feedback, and whether the redraft acted on it."),
       what_got_worse: z
-        .array(z.string())
-        .describe("Specific credited content from the previous attempt that has been removed or made weaker. Empty if nothing got worse."),
+        .array(
+          z.object({
+            quote_from_previous: z
+              .string()
+              .describe("The exact words from the previous attempt that earned credit and are now missing or weaker, copied word for word."),
+            explanation: z.string().describe("What was lost, addressed to the student as 'you'."),
+          }),
+        )
+        .describe("Credited content from the previous attempt that has been removed or made weaker. Empty if nothing got worse."),
     })
     .nullable()
     .describe("Only when a previous attempt is supplied, otherwise null."),
@@ -140,7 +147,7 @@ If a previous attempt is supplied, the student has redrafted their answer after 
 - Mark the redraft on its own merits first, using the rules above.
 - Then fill in previous_attempt_check: for each improvement step that was given, say whether the redraft acted on it, and list any credited content from the previous attempt that is now missing or weaker.
 - Acting on the feedback you gave is never a weakness. If the redraft keeps everything that earned credit before and acts on one or more suggestions, it must not get a lower mark than the previous attempt.
-- Only give a lower mark than before if something specific got worse (for example a developed chain was cut, case study evidence was removed, or the judgement was dropped), and say exactly what in what_got_worse and since_last_attempt.
+- Only give a lower mark than before if something specific got worse (for example a developed chain was cut, case study evidence was removed, or the judgement was dropped), and say exactly what in what_got_worse (quoting the previous attempt word for word) and since_last_attempt. If you cannot quote what was lost, nothing was lost.
 
 ## Feedback rules
 - Speak to the student as "you", in plain UK English for a 14-16 year old.
@@ -226,6 +233,7 @@ function levelFor(type: QuestionTypeInfo, mark: number): number | null {
 
 // Rules the model can't be trusted to follow every time.
 export function applyMarkingRules(feedback: Feedback, req: MarkRequest): Feedback {
+  feedback = { ...feedback };
   feedback.max_mark = req.marks;
   feedback.mark = Math.max(0, Math.min(req.marks, feedback.mark));
 
@@ -235,22 +243,11 @@ export function applyMarkingRules(feedback: Feedback, req: MarkRequest): Feedbac
     feedback.mark = Math.max(band.range[0], Math.min(band.range[1], feedback.mark));
   }
 
-  // A redraft never drops below the previous mark unless the marker can say
-  // what got worse. Following our own feedback should never cost a mark.
-  const previous = req.previous?.feedback;
   if (!req.previous) {
     feedback.previous_attempt_check = null;
     feedback.since_last_attempt = null;
-  } else if (
-    previous &&
-    feedback.is_genuine_attempt &&
-    feedback.mark < previous.mark &&
-    (feedback.previous_attempt_check?.what_got_worse.length ?? 0) === 0
-  ) {
-    feedback.mark = Math.min(req.marks, previous.mark);
-    feedback.since_last_attempt =
-      "You've kept what earned marks last time, so your mark hasn't gone down. Work through the steps below to move it up.";
   }
+  feedback = protectRedraft(feedback, req.answer, req.previous);
 
   if (!req.type.levels) {
     feedback.level = null;
@@ -260,4 +257,40 @@ export function applyMarkingRules(feedback: Feedback, req: MarkRequest): Feedbac
     feedback.levels_total = req.type.levels.length;
   }
   return feedback;
+}
+
+// Lower case words only, so quotes match whatever the spacing and punctuation.
+const words = (text: string) => text.toLowerCase().replace(/[^a-z0-9£%]+/g, " ").trim();
+
+// A redraft never scores lower than the previous attempt unless something that
+// earned credit was really taken out. The marker must quote what was lost from
+// the previous answer, and we check that the quote is there and is no longer in
+// the redraft. If not (or if the mark came from the cache with no check at all),
+// the redraft keeps the previous mark. Following our own feedback should never
+// cost a mark.
+export function protectRedraft(
+  feedback: Feedback,
+  answer: string,
+  previous: { answer: string; feedback: Feedback } | undefined,
+): Feedback {
+  if (!previous || !feedback.is_genuine_attempt) return feedback;
+  const before = words(previous.answer);
+  const now = words(answer);
+  const losses = (feedback.previous_attempt_check?.what_got_worse ?? []).filter((loss) => {
+    const quote = words(typeof loss === "string" ? "" : loss.quote_from_previous ?? "");
+    return quote.split(" ").length >= 3 && before.includes(quote) && !now.includes(quote);
+  });
+  const result: Feedback = {
+    ...feedback,
+    previous_attempt_check: feedback.previous_attempt_check
+      ? { ...feedback.previous_attempt_check, what_got_worse: losses }
+      : null,
+  };
+  if (result.mark < previous.feedback.mark && losses.length === 0) {
+    result.mark = previous.feedback.mark;
+    result.level = previous.feedback.level;
+    result.since_last_attempt =
+      "You've kept what earned marks last time, so your mark hasn't gone down. Work through the steps below to move it up.";
+  }
+  return result;
 }

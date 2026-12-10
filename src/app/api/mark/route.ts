@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import * as z from "zod/v4";
 import { feedbackKey, getFeedbackCache } from "@/lib/feedbackCache";
-import { markAnswer, MarkingRefusedError } from "@/lib/marker";
+import { markAnswer, MarkingRefusedError, type MarkRequest } from "@/lib/marker";
 import { findMarkScheme } from "@/lib/questions";
 import { getLimiter } from "@/lib/ratelimit";
 import { getQuestionType, LIMITS } from "@/lib/spec";
@@ -39,11 +39,35 @@ export async function POST(request: Request) {
 
   const visitor = await currentVisitor(request);
 
+  // previousMark is still accepted from older pages but never trusted.
+  const { previousAnswer, ...current } = body;
+  delete current.previousMark;
+  const markRequest: MarkRequest = {
+    ...current,
+    type,
+    markScheme: findMarkScheme(body.question, type.type, body.marks),
+  };
+
   // A resubmitted, unchanged answer gets the same feedback, without using a mark.
-  const markRequest = { ...body, type, markScheme: findMarkScheme(body.question, type.type, body.marks) };
+  const cache = getFeedbackCache();
   const cacheKey = feedbackKey(markRequest);
-  const cached = await getFeedbackCache().get(cacheKey).catch(() => null);
-  if (cached) return Response.json({ feedback: cached, remainingToday: null });
+  const cached = await cache.get(cacheKey).catch(() => null);
+  if (cached) {
+    // The comparison was written against whichever attempt came before it then.
+    return Response.json({
+      feedback: { ...cached, since_last_attempt: null, previous_attempt_check: null },
+      remainingToday: null,
+    });
+  }
+
+  // For a redraft, use the feedback we actually gave the previous answer (from
+  // our cache), never a mark sent by the browser.
+  if (previousAnswer?.trim()) {
+    const previousFeedback = await cache
+      .get(feedbackKey({ ...markRequest, answer: previousAnswer }))
+      .catch(() => null);
+    if (previousFeedback) markRequest.previous = { answer: previousAnswer, feedback: previousFeedback };
+  }
 
   const limit = await getLimiter().check(visitor);
   if (!limit.ok) {
@@ -59,7 +83,7 @@ export async function POST(request: Request) {
 
   try {
     const feedback = await markAnswer(markRequest);
-    await getFeedbackCache()
+    await cache
       .set(cacheKey, feedback)
       .catch((err) => console.error("Caching feedback failed", err));
     return Response.json({ feedback, remainingToday: limit.remainingToday });

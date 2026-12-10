@@ -1,4 +1,6 @@
 import type { QuestionType } from "./spec";
+import { HR_QUESTIONS } from "./hrQuestions";
+import { YEAR_10_QUESTIONS } from "./year10Questions";
 
 // Practice questions for Edexcel GCSE Business (1BS0). Most are written for
 // MarkMyAnswer with fictional businesses; those with a `source` are from
@@ -317,6 +319,8 @@ export const PRACTICE_QUESTIONS: PracticeQuestion[] = [
     question: "Evaluate whether Northstar should introduce lean production methods across its factory. You should use the information provided as well as your knowledge of business.",
     context: NORTHSTAR,
   },
+  ...HR_QUESTIONS,
+  ...YEAR_10_QUESTIONS,
 ];
 
 export function getPracticeQuestion(id: string): PracticeQuestion | undefined {

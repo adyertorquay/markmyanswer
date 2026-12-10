@@ -1,5 +1,16 @@
-import { Ratelimit } from "@upstash/ratelimit";
-import { Redis } from "@upstash/redis";
+import { getKV, type KV } from "./redis";
+
+// A simple fixed-window counter in the shared database.
+class Window {
+  constructor(private kv: KV, private prefix: string, private max: number, private seconds: number) {}
+
+  async limit(id: string): Promise<{ success: boolean; remaining: number; reset: number }> {
+    const ms = this.seconds * 1000;
+    const window = Math.floor(Date.now() / ms);
+    const count = await this.kv.incr(`${this.prefix}:${id}:${window}`, this.seconds + 60);
+    return { success: count <= this.max, remaining: Math.max(0, this.max - count), reset: (window + 1) * ms };
+  }
+}
 
 // Free service, so we cap spend in three ways:
 //   - a short burst limit per visitor (stops scripts hammering the API)
@@ -12,6 +23,13 @@ export const PER_VISITOR_PER_MINUTE = Number(process.env.LIMIT_PER_VISITOR_PER_M
 export const PER_NETWORK_PER_DAY = Number(process.env.LIMIT_PER_NETWORK_PER_DAY || 400);
 export const PHOTOS_PER_VISITOR_PER_DAY = Number(process.env.LIMIT_PHOTOS_PER_VISITOR_PER_DAY || 10);
 export const GLOBAL_PER_DAY = Number(process.env.LIMIT_GLOBAL_PER_DAY || 1500);
+// Teacher mode (per teacher account): one mark there includes
+// reading the photo. It skips the per-network cap, because the teacher is on
+// the same school network as the students, but still counts globally.
+export const TEACHER_PER_DAY = Number(process.env.LIMIT_TEACHER_PER_DAY || 300);
+export const TEACHER_PER_MINUTE = Number(process.env.LIMIT_TEACHER_PER_MINUTE || 20);
+// Wrong teacher passwords allowed per network per hour.
+const TEACHER_LOGINS_PER_HOUR = 10;
 
 export type LimitResult =
   | { ok: true; remainingToday: number }
@@ -22,6 +40,8 @@ interface Limiter {
   // Reading a photo of handwriting has its own daily allowance, so it doesn't
   // use up marks, but still counts towards the network and global caps.
   checkPhoto(visitor: Visitor): Promise<LimitResult>;
+  checkTeacher(teacher: string): Promise<LimitResult>;
+  checkTeacherLogin(network: string): Promise<boolean>;
 }
 
 export interface Visitor {
@@ -30,18 +50,24 @@ export interface Visitor {
 }
 
 class UpstashLimiter implements Limiter {
-  private burst: Ratelimit;
-  private daily: Ratelimit;
-  private photos: Ratelimit;
-  private network: Ratelimit;
-  private global: Ratelimit;
+  private burst: Window;
+  private daily: Window;
+  private photos: Window;
+  private network: Window;
+  private global: Window;
+  private teacherBurst: Window;
+  private teacherDaily: Window;
+  private teacherLogin: Window;
 
-  constructor(redis: Redis) {
-    this.burst = new Ratelimit({ redis, prefix: "mma:burst", limiter: Ratelimit.slidingWindow(PER_VISITOR_PER_MINUTE, "1 m") });
-    this.daily = new Ratelimit({ redis, prefix: "mma:daily", limiter: Ratelimit.fixedWindow(PER_VISITOR_PER_DAY, "1 d") });
-    this.photos = new Ratelimit({ redis, prefix: "mma:photos", limiter: Ratelimit.fixedWindow(PHOTOS_PER_VISITOR_PER_DAY, "1 d") });
-    this.network = new Ratelimit({ redis, prefix: "mma:network", limiter: Ratelimit.fixedWindow(PER_NETWORK_PER_DAY, "1 d") });
-    this.global = new Ratelimit({ redis, prefix: "mma:global", limiter: Ratelimit.fixedWindow(GLOBAL_PER_DAY, "1 d") });
+  constructor(redis: KV) {
+    this.teacherBurst = new Window(redis, "mma:teacher-burst", TEACHER_PER_MINUTE, 60);
+    this.teacherDaily = new Window(redis, "mma:teacher-daily", TEACHER_PER_DAY, 24 * 60 * 60);
+    this.teacherLogin = new Window(redis, "mma:teacher-login", TEACHER_LOGINS_PER_HOUR, 60 * 60);
+    this.burst = new Window(redis, "mma:burst", PER_VISITOR_PER_MINUTE, 60);
+    this.daily = new Window(redis, "mma:daily", PER_VISITOR_PER_DAY, 24 * 60 * 60);
+    this.photos = new Window(redis, "mma:photos", PHOTOS_PER_VISITOR_PER_DAY, 24 * 60 * 60);
+    this.network = new Window(redis, "mma:network", PER_NETWORK_PER_DAY, 24 * 60 * 60);
+    this.global = new Window(redis, "mma:global", GLOBAL_PER_DAY, 24 * 60 * 60);
   }
 
   check(visitor: Visitor) {
@@ -52,7 +78,22 @@ class UpstashLimiter implements Limiter {
     return this.run(visitor, this.photos, "photos");
   }
 
-  private async run(visitor: Visitor, allowance: Ratelimit, reason: "daily" | "photos"): Promise<LimitResult> {
+  async checkTeacher(teacher: string): Promise<LimitResult> {
+    const secs = (reset: number) => Math.max(1, Math.ceil((reset - Date.now()) / 1000));
+    const burst = await this.teacherBurst.limit(teacher);
+    if (!burst.success) return { ok: false, reason: "burst", retryAfterSeconds: secs(burst.reset) };
+    const daily = await this.teacherDaily.limit(teacher);
+    if (!daily.success) return { ok: false, reason: "daily", retryAfterSeconds: secs(daily.reset) };
+    const global = await this.global.limit("all");
+    if (!global.success) return { ok: false, reason: "global", retryAfterSeconds: secs(global.reset) };
+    return { ok: true, remainingToday: daily.remaining };
+  }
+
+  async checkTeacherLogin(network: string) {
+    return (await this.teacherLogin.limit(network)).success;
+  }
+
+  private async run(visitor: Visitor, allowance: Window, reason: "daily" | "photos"): Promise<LimitResult> {
     const secs = (reset: number) => Math.max(1, Math.ceil((reset - Date.now()) / 1000));
     const burst = await this.burst.limit(visitor.id);
     if (!burst.success) return { ok: false, reason: "burst", retryAfterSeconds: secs(burst.reset) };
@@ -91,6 +132,21 @@ class MemoryLimiter implements Limiter {
     return this.run(visitor, "p", PHOTOS_PER_VISITOR_PER_DAY, "photos");
   }
 
+  async checkTeacher(teacher: string): Promise<LimitResult> {
+    const day = 24 * 60 * 60 * 1000;
+    const burst = this.count(`tb:${teacher}`, 60_000, TEACHER_PER_MINUTE);
+    if (!burst.ok) return { ok: false, reason: "burst", retryAfterSeconds: burst.retryAfterSeconds };
+    const daily = this.count(`td:${teacher}`, day, TEACHER_PER_DAY);
+    if (!daily.ok) return { ok: false, reason: "daily", retryAfterSeconds: daily.retryAfterSeconds };
+    const global = this.count("g", day, GLOBAL_PER_DAY);
+    if (!global.ok) return { ok: false, reason: "global", retryAfterSeconds: global.retryAfterSeconds };
+    return { ok: true, remainingToday: daily.remaining };
+  }
+
+  async checkTeacherLogin(network: string) {
+    return this.count(`tl:${network}`, 60 * 60 * 1000, TEACHER_LOGINS_PER_HOUR).ok;
+  }
+
   private run(visitor: Visitor, prefix: string, max: number, reason: "daily" | "photos"): LimitResult {
     const day = 24 * 60 * 60 * 1000;
     const burst = this.count(`b:${visitor.id}`, 60_000, PER_VISITOR_PER_MINUTE);
@@ -105,16 +161,40 @@ class MemoryLimiter implements Limiter {
   }
 }
 
+// If the database can't be reached, keep the site working with per-server
+// limits rather than blocking every student.
+class FailSafeLimiter implements Limiter {
+  constructor(private shared: Limiter, private fallback: Limiter) {}
+
+  private async safely<T>(run: (l: Limiter) => Promise<T>): Promise<T> {
+    try {
+      return await run(this.shared);
+    } catch (err) {
+      console.error("Rate limit database unavailable, using memory", err);
+      return run(this.fallback);
+    }
+  }
+
+  check(visitor: Visitor) {
+    return this.safely((l) => l.check(visitor));
+  }
+  checkPhoto(visitor: Visitor) {
+    return this.safely((l) => l.checkPhoto(visitor));
+  }
+  checkTeacher(teacher: string) {
+    return this.safely((l) => l.checkTeacher(teacher));
+  }
+  checkTeacherLogin(network: string) {
+    return this.safely((l) => l.checkTeacherLogin(network));
+  }
+}
+
 let limiter: Limiter | null = null;
 
 export function getLimiter(): Limiter {
   if (!limiter) {
-    // The Vercel Marketplace integration may set KV_* names instead; Redis.fromEnv reads both.
-    const env = process.env;
-    const hasUpstash =
-      (env.UPSTASH_REDIS_REST_URL || env.KV_REST_API_URL) &&
-      (env.UPSTASH_REDIS_REST_TOKEN || env.KV_REST_API_TOKEN);
-    limiter = hasUpstash ? new UpstashLimiter(Redis.fromEnv()) : new MemoryLimiter();
+    const redis = getKV();
+    limiter = redis ? new FailSafeLimiter(new UpstashLimiter(redis), new MemoryLimiter()) : new MemoryLimiter();
   }
   return limiter;
 }

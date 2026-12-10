@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { Redis } from "@upstash/redis";
+import { getKV, type KV } from "./redis";
 import { MODEL, type Feedback, type MarkRequest } from "./marker";
 
 // The same answer to the same question always gets the same feedback. Marking
@@ -14,7 +14,7 @@ interface FeedbackCache {
 }
 
 class UpstashCache implements FeedbackCache {
-  constructor(private redis: Redis) {}
+  constructor(private redis: KV) {}
 
   get(key: string) {
     return this.redis.get<Feedback>(`mma:feedback:${key}`);
@@ -42,11 +42,8 @@ let cache: FeedbackCache | null = null;
 
 export function getFeedbackCache(): FeedbackCache {
   if (!cache) {
-    const env = process.env;
-    const hasUpstash =
-      (env.UPSTASH_REDIS_REST_URL || env.KV_REST_API_URL) &&
-      (env.UPSTASH_REDIS_REST_TOKEN || env.KV_REST_API_TOKEN);
-    cache = hasUpstash ? new UpstashCache(Redis.fromEnv()) : new MemoryCache();
+    const redis = getKV();
+    cache = redis ? new UpstashCache(redis) : new MemoryCache();
   }
   return cache;
 }
@@ -54,16 +51,18 @@ export function getFeedbackCache(): FeedbackCache {
 // Whitespace differences (an extra space or blank line) don't change the mark.
 const normalise = (text?: string) => (text ?? "").replace(/\s+/g, " ").trim();
 
+// The key depends only on the question and this answer, not on any earlier
+// attempt, so the same answer always gets the same mark. It is also how we find
+// the feedback we gave a student's previous attempt.
 export function feedbackKey(req: MarkRequest): string {
   const parts = [
+    "v2",
     MODEL,
     req.type.type,
     req.marks,
     normalise(req.question),
     normalise(req.context),
     normalise(req.answer),
-    normalise(req.previousAnswer),
-    req.previousMark ?? "",
     req.markScheme ?? "",
   ];
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex");

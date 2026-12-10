@@ -12,6 +12,10 @@ export default function Home() {
       </header>
 
       <Marker questions={PRACTICE_QUESTIONS} />
+
+      <footer className="footer">
+        <p><a href="/teacher">Teachers: scan, mark and print feedback labels</a></p>
+      </footer>
     </main>
   );
 }

@@ -135,3 +135,14 @@ textarea.answer { min-height: 200px; }
   .row { flex-direction: column; gap: 0; }
   .row .field.narrow { flex: 1; }
 }
+
+/* The student's answer, colour-coded */
+.marked-answer { margin-top: 18px; }
+.marked-key { font-size: 0.9rem; color: var(--muted); }
+.marked-text { white-space: pre-wrap; line-height: 1.9; }
+.mk { padding: 1px 3px; border-radius: 4px; color: inherit; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.mk-keep { background: var(--good-soft); border-bottom: 2px solid var(--good); }
+.mk-develop { background: var(--warn-soft); border-bottom: 2px dashed var(--warn); }
+.mk-fix { background: var(--bad-soft); text-decoration: underline wavy var(--bad); text-underline-offset: 4px; }
+.mk sup { font-weight: 700; margin-left: 2px; }
+.marked-notes { margin-top: 8px; }

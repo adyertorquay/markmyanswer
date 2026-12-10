@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { Feedback } from "@/lib/marker";
 import { LIMITS, QUESTION_TYPES, type QuestionType } from "@/lib/spec";
+import MarkedAnswer from "../MarkedAnswer";
 import Scanner from "./Scanner";
 import { decrypt, encrypt, forgetKey, storedKey } from "./vaultCrypto";
 
@@ -729,6 +730,7 @@ function MarkView(props: {
             {!result.feedback.is_genuine_attempt && (
               <p className="warning">This doesn&apos;t look like a genuine answer to the question, so it hasn&apos;t been given credit.</p>
             )}
+            <MarkedAnswer answer={result.answer} markup={result.feedback.answer_markup} />
           </div>
 
           <details className="case-study">

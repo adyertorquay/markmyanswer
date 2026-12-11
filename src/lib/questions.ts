@@ -82,7 +82,9 @@ The business currently has monthly fixed costs of £4,800. Its average selling p
 
 However, rising energy bills and increased competition from a national coffee chain have put pressure on the business's profitability. The owner wants to reduce the break-even point and is considering two options.
 
-The new supplier offers cheaper ingredients, but the owner is concerned that this could affect product quality. Increasing prices could also encourage customers to visit competitors.`;
+The new supplier offers cheaper ingredients, but the owner is concerned that this could affect product quality. Many regular customers say they visit Coastal Coffee because of its locally sourced cakes and high-quality coffee.
+
+Increasing prices could also encourage customers to visit competitors. The national coffee chain nearby charges an average of £4.20 per product. The owner's own customer survey suggests that around 10% of customers might stop visiting if prices rose to £4.50.`;
 
 const COAST_CLOTHING = `Coast Clothing sells T-shirts online. Its gross profit margin has increased from 40% to 55% after negotiating lower prices with its supplier.`;
 
@@ -182,8 +184,22 @@ export const PRACTICE_QUESTIONS: PracticeQuestion[] = [
     topic: "Putting a business idea into practice",
     type: "justify",
     marks: 9,
-    question: "The owner of Coastal Coffee wants to reduce the break-even point and is considering two options:\nOption 1: Increase the average selling price from £4 to £4.50.\nOption 2: Change suppliers to reduce variable costs from £1.60 to £1.10 per product.\nJustify which one of these two options Coastal Coffee should choose to reduce its break-even point.",
+    question: "The owner of Coastal Coffee wants to reduce the break-even point and is considering two options:\nOption 1: Increase the average selling price from £4 to £4.50.\nOption 2: Change suppliers to reduce variable costs from £1.60 to £1.30 per product.\nJustify which one of these two options Coastal Coffee should choose to reduce its break-even point.",
     context: COASTAL_COFFEE,
+    // Figures chosen so the options give clearly different break-even points
+    // (current 2,000; Option 1 about 1,656; Option 2 about 1,778).
+    markScheme: [
+      "Calculations: current break-even = £4,800 / (£4.00 - £1.60) = £4,800 / £2.40 = 2,000 products per month.",
+      "Calculations: Option 1 contribution = £4.50 - £1.60 = £2.90, break-even = £4,800 / £2.90 = 1,655.2, so about 1,656 products (a fall of about 344).",
+      "Calculations: Option 2 contribution = £4.00 - £1.30 = £2.70, break-even = £4,800 / £2.70 = 1,777.8, so about 1,778 products (a fall of about 222).",
+      "AO2: Option 1 gives the lower break-even point because it raises contribution per product by 50p, compared with 30p for Option 2.",
+      "AO2: Option 2 keeps the price at £4, which is below the national chain's average of £4.20, so Coastal Coffee stays competitive.",
+      "AO3a: Raising the price to £4.50 means Coastal Coffee needs to sell about 122 fewer products a month to break even than with Option 2, increasing its margin of safety and helping it cope with rising energy bills.",
+      "AO3a: A cheaper supplier lowers costs without changing the price, so Coastal Coffee should keep its current 2,200 sales and its margin of safety rises from 200 to about 422 products.",
+      "AO3b: However, at £4.50 Coastal Coffee would be 30p dearer than the national chain. If 10% of customers leave, sales fall to about 1,980: still above the new break-even, but profit would be about £942 a month (1,980 x £2.90 - £4,800) compared with about £1,140 under Option 2 (2,200 x £2.70 - £4,800).",
+      "AO3b: However, cheaper ingredients could harm the quality that regular customers value (locally sourced cakes, high-quality coffee), so sales could fall and damage the brand, especially with tourists reading reviews.",
+      "Judgement: Option 1 reduces the break-even point the most, so it best meets the owner's stated objective, but this depends on how price sensitive customers are. Option 2 may be the safer choice for profit if the price rise drives customers to the national chain, as long as quality can be maintained. Award marks for either option if well justified using the figures.",
+    ].join("\n"),
   },
   {
     id: "p1-2026-castleton-customer-service",

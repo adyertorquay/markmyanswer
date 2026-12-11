@@ -18,6 +18,9 @@ export interface PracticeQuestion {
   // Optional sub-section: these questions get their own group in the
   // question dropdown, under their theme (e.g. "Profitability and ARR").
   section?: string;
+  // Featured questions are shown first in the dropdown, under
+  // "⭐ Featured questions", and the student page opens on the first one.
+  featured?: boolean;
   source?: string;
   // Indicative content from the official mark scheme, given to the marker
   // alongside the generic level descriptors.
@@ -180,6 +183,7 @@ export const PRACTICE_QUESTIONS: PracticeQuestion[] = [
   },
   {
     id: "t1-justify-breakeven",
+    featured: true,
     theme: 1,
     topic: "Putting a business idea into practice",
     type: "justify",

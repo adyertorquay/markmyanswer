@@ -74,7 +74,7 @@ function wordCount(text: string) {
 
 export default function Marker({ questions }: { questions: PracticeQuestion[] }) {
   const [mode, setMode] = useState<Mode>("practice");
-  const [practiceId, setPracticeId] = useState(questions[0]?.id ?? "");
+  const [practiceId, setPracticeId] = useState((questions.find((q) => q.featured) ?? questions[0])?.id ?? "");
   const [ownType, setOwnType] = useState<QuestionType>("explain");
   const [ownMarks, setOwnMarks] = useState(3);
   const [ownQuestion, setOwnQuestion] = useState("");
@@ -185,9 +185,11 @@ export default function Marker({ questions }: { questions: PracticeQuestion[] })
   // and ARR") within that theme, in the order sections first appear.
   const groups = useMemo(() => {
     const out: { label: string; questions: PracticeQuestion[] }[] = [];
+    const featured = questions.filter((q) => q.featured);
+    if (featured.length) out.push({ label: "⭐ Featured questions", questions: featured });
     for (const theme of [1, 2] as const) {
       const themeLabel = theme === 1 ? "Theme 1: Investigating small business" : "Theme 2: Building a business";
-      const inTheme = questions.filter((q) => q.theme === theme);
+      const inTheme = questions.filter((q) => !q.featured && q.theme === theme);
       const general = inTheme.filter((q) => !q.section);
       if (general.length) out.push({ label: themeLabel, questions: general });
       const sections = [...new Set(inTheme.map((q) => q.section).filter((s): s is string => !!s))];
@@ -219,7 +221,7 @@ export default function Marker({ questions }: { questions: PracticeQuestion[] })
                   <optgroup key={g.label} label={g.label}>
                     {g.questions.map((q) => (
                       <option key={q.id} value={q.id}>
-                        ({q.marks}) {q.question.split("\n")[0].slice(0, 80)}
+                        {q.featured ? "⭐ " : ""}({q.marks}) {q.question.split("\n")[0].slice(0, 80)}
                         {q.question.length > 80 ? "…" : ""}
                       </option>
                     ))}

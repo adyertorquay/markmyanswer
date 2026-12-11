@@ -54,6 +54,7 @@ async function TeacherGate() {
     id: q.id,
     theme: q.theme,
     section: q.section,
+    featured: q.featured,
     marks: q.marks,
     type: q.type,
     question: q.question,

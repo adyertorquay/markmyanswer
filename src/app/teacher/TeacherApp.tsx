@@ -13,6 +13,7 @@ export interface TeacherQuestion {
   id: string;
   theme?: 1 | 2;
   section?: string;
+  featured?: boolean;
   marks: number;
   type: QuestionType;
   question: string;
@@ -380,9 +381,11 @@ function QuestionSelect({ questions, value, onChange }: { questions: TeacherQues
     const out: { label: string; questions: TeacherQuestion[] }[] = [];
     const own = questions.filter((q) => q.custom);
     if (own.length) out.push({ label: "Your questions", questions: own });
+    const featured = questions.filter((q) => !q.custom && q.featured);
+    if (featured.length) out.push({ label: "⭐ Featured questions", questions: featured });
     for (const theme of [1, 2] as const) {
       const themeLabel = theme === 1 ? "Theme 1: Investigating small business" : "Theme 2: Building a business";
-      const inTheme = questions.filter((q) => !q.custom && q.theme === theme);
+      const inTheme = questions.filter((q) => !q.custom && !q.featured && q.theme === theme);
       const general = inTheme.filter((q) => !q.section);
       if (general.length) out.push({ label: themeLabel, questions: general });
       for (const section of [...new Set(inTheme.map((q) => q.section).filter((s): s is string => !!s))]) {
@@ -400,7 +403,7 @@ function QuestionSelect({ questions, value, onChange }: { questions: TeacherQues
         {groups.map((g) => (
           <optgroup key={g.label} label={g.label}>
             {g.questions.map((q) => (
-              <option key={q.id} value={q.id}>({q.marks}) {shortQuestion(q, 80)}</option>
+              <option key={q.id} value={q.id}>{q.featured ? "⭐ " : ""}({q.marks}) {shortQuestion(q, 80)}</option>
             ))}
           </optgroup>
         ))}
